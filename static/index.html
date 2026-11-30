@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <title>Autumn — chat with your documents</title>
+  <meta name="description" content="Autumn is a conversational AI assistant that answers questions about your documents with clickable citations." />
+  <meta name="theme-color" content="#fbf6ee" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/app.css" />
+  <script>
+    try { const t = localStorage.getItem('autumn.theme'); if (t) document.documentElement.dataset.theme = t; else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark'; } catch {}
+  </script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-8 5-14 15-15-1 10-7 15-15 15Z" fill="currentColor" opacity=".9"/><path d="M5 19 14 10" stroke="var(--paper)" stroke-width="1.6" stroke-linecap="round" fill="none"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="m20 20-4.2-4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
+      <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11.5-8.3 8.3a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+      <symbol id="i-books" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H9v16H5.5A1.5 1.5 0 0 1 4 18.5v-13ZM9 4h3.5A1.5 1.5 0 0 1 14 5.5V20H9M15 6.2l3.1-.9a1.5 1.5 0 0 1 1.9 1l3 11a1.5 1.5 0 0 1-1 1.9l-2.7.8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z M14 3v5h5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" stroke="currentColor" stroke-width="1.7" fill="none"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-retry" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 11v9H4v-9h3Zm0 0 4-7a2 2 0 0 1 3 1.7V9h5a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M17 13V4h3v9h-3Zm0 0-4 7a2 2 0 0 1-3-1.7V15H5a2 2 0 0 1-2-2.3l1.2-7A2 2 0 0 1 6.2 4H17" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5ZM12 14v6" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="app" id="app">
+    <!-- ================= SIDEBAR ================= -->
+    <aside class="sidebar" id="sidebar" aria-label="Conversations">
+      <div class="brand">
+        <span class="brand-mark"><svg><use href="#i-leaf"/></svg></span>
+        <span class="brand-name">Autumn</span>
+        <button class="icon-btn only-mobile" id="close-sidebar" aria-label="Close menu"><svg><use href="#i-x"/></svg></button>
+      </div>
+
+      <button class="new-chat" id="new-chat">
+        <svg><use href="#i-plus"/></svg><span>New chat</span><kbd>Ctrl K</kbd>
+      </button>
+
+      <label class="search-box">
+        <svg><use href="#i-search"/></svg>
+        <input id="chat-search" placeholder="Search chats" autocomplete="off" />
+      </label>
+
+      <nav class="conv-list" id="conv-list"></nav>
+
+      <div class="sidebar-foot">
+        <button class="foot-btn" id="open-library"><svg><use href="#i-books"/></svg><span>Library</span><span class="count" id="lib-count">0</span></button>
+        <div class="foot-row">
+          <span class="engine" id="engine-badge" title="Answer engine"><i></i><span>…</span></span>
+          <button class="icon-btn" id="theme-toggle" aria-label="Toggle theme"><svg><use href="#i-moon"/></svg></button>
+          <button class="icon-btn" id="clear-chats" aria-label="Delete all chats" title="Delete all chats"><svg><use href="#i-trash"/></svg></button>
+        </div>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim"></div>
+
+    <!-- ================= MAIN ================= -->
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn only-mobile" id="open-sidebar" aria-label="Open menu"><svg><use href="#i-menu"/></svg></button>
+        <div class="title-wrap">
+          <h1 class="chat-title" id="chat-title" title="Click to rename">New chat</h1>
+        </div>
+        <button class="scope-pill" id="scope-pill" title="Choose which documents to search">
+          <svg><use href="#i-books"/></svg><span id="scope-label">All documents</span>
+        </button>
+        <button class="icon-btn" id="export-chat" aria-label="Export chat as Markdown" title="Export chat"><svg><use href="#i-download"/></svg></button>
+      </header>
+
+      <section class="thread" id="thread" aria-live="polite">
+        <div class="thread-inner" id="thread-inner"></div>
+      </section>
+
+      <!-- Empty state -->
+      <section class="welcome" id="welcome">
+        <canvas class="leaves" id="leaves" aria-hidden="true"></canvas>
+        <div class="welcome-inner">
+          <div class="welcome-mark"><svg><use href="#i-leaf"/></svg></div>
+          <h2 class="greeting" id="greeting">Good afternoon</h2>
+          <p class="welcome-sub">Ask anything about your documents. Every answer comes with sources you can check.</p>
+          <div class="suggestions" id="suggestions"></div>
+          <div class="lib-summary" id="lib-summary"></div>
+        </div>
+      </section>
+
+      <!-- Composer -->
+      <div class="composer-wrap">
+        <form class="composer" id="composer">
+          <div class="composer-chips" id="composer-chips"></div>
+          <textarea id="input" rows="1" placeholder="Ask about your documents…" aria-label="Message" maxlength="4000"></textarea>
+          <div class="composer-bar">
+            <button type="button" class="tool-btn" id="attach" title="Upload documents"><svg><use href="#i-clip"/></svg><span>Add files</span></button>
+            <button type="button" class="tool-btn" id="scope-btn" title="Choose documents"><svg><use href="#i-books"/></svg><span id="scope-btn-label">All docs</span></button>
+            <span class="spacer"></span>
+            <span class="char-count" id="char-count"></span>
+            <button type="submit" class="send" id="send" aria-label="Send message" disabled><svg><use href="#i-send"/></svg></button>
+          </div>
+        </form>
+        <p class="disclaimer">Autumn answers from your documents and can still make mistakes — check the sources.</p>
+      </div>
+    </main>
+
+    <!-- ================= DRAWER (library / source) ================= -->
+    <aside class="drawer" id="drawer" aria-hidden="true">
+      <div class="drawer-head">
+        <div class="drawer-tabs" role="tablist">
+          <button class="tab active" data-tab="library" role="tab">Library</button>
+          <button class="tab" data-tab="source" role="tab">Source</button>
+        </div>
+        <button class="icon-btn" id="close-drawer" aria-label="Close panel"><svg><use href="#i-x"/></svg></button>
+      </div>
+
+      <div class="drawer-body" data-pane="library">
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="file-input" multiple hidden />
+          <svg><use href="#i-file"/></svg>
+          <b>Drop files or click to upload</b>
+          <span id="dropzone-hint">PDF, DOCX, Markdown, TXT, HTML · up to 10 MB</span>
+        </label>
+        <div class="uploads" id="uploads"></div>
+        <div class="lib-head">
+          <span>Search in this chat</span>
+          <button class="link-btn" id="select-all">Select all</button>
+        </div>
+        <ul class="doc-list" id="doc-list"></ul>
+      </div>
+
+      <div class="drawer-body" data-pane="source" hidden>
+        <div class="source-view" id="source-view">
+          <p class="muted">Click a citation like <span class="cite-chip static">1</span> in an answer to read the exact passage here.</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="drop-overlay" id="drop-overlay"><div><svg><use href="#i-leaf"/></svg><b>Drop to add to your library</b><span>PDF · DOCX · MD · TXT · HTML</span></div></div>
+  <div class="toasts" id="toasts" aria-live="assertive"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
