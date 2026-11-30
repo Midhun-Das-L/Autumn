@@ -517,3 +517,147 @@ button.cite-chip:hover { background: var(--rust); color: var(--paper); transform
   .tech-groups { grid-template-columns: 1fr; }
   .popover { position: fixed; bottom: 90px; }
 }
+
+/* ==========================================================================
+   Theme v3 — "Midnight & Spark": professional navy/slate base, indigo primary,
+   bright accent colours (coral, amber, emerald, sky, pink, violet).
+   Variable names are kept for compatibility: --rust is the primary colour.
+   ========================================================================== */
+:root {
+  --paper: #f6f7fb;
+  --paper-2: #eef1f7;
+  --paper-3: #e3e8f1;
+  --card: #ffffff;
+  --ink: #0f172a;
+  --ink-2: #475569;
+  --ink-3: #8a97ab;
+  --line: #e4e8f0;
+  --line-2: #d3dae6;
+  --rust: #4f46e5;       /* primary — indigo */
+  --rust-2: #4338ca;
+  --rust-soft: #eef0ff;
+  --amber: #f59e0b;
+  --amber-soft: #fef3c7;
+  --moss: #10b981;
+  --moss-soft: #d1fae5;
+  --berry: #e11d48;
+  --mark: #fde68a;
+  --coral: #ff6b4a;
+  --sky: #0ea5e9;
+  --pink: #ec4899;
+  --violet: #8b5cf6;
+  --brand-grad: linear-gradient(135deg, #ff6b4a 0%, #f59e0b 100%);
+  --primary-grad: linear-gradient(135deg, #4f46e5 0%, #8b5cf6 100%);
+  --serif: 'Plus Jakarta Sans', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 1px rgba(15, 23, 42, 0.04);
+  --shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 24px 60px -20px rgba(15, 23, 42, 0.32);
+}
+[data-theme='dark'] {
+  --paper: #0b1020;
+  --paper-2: #111827;
+  --paper-3: #1f2937;
+  --card: #131b2e;
+  --ink: #e5e9f2;
+  --ink-2: #a8b3c7;
+  --ink-3: #6b7891;
+  --line: #1e293b;
+  --line-2: #2b3a52;
+  --rust: #818cf8;
+  --rust-2: #a5b4fc;
+  --rust-soft: #1e1b4b;
+  --amber: #fbbf24;
+  --amber-soft: #3a2a08;
+  --moss: #34d399;
+  --moss-soft: #0b2e24;
+  --berry: #fb7185;
+  --mark: #4c3a0a;
+  --primary-grad: linear-gradient(135deg, #6366f1 0%, #a855f7 100%);
+  --shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 24px 60px -20px rgba(0, 0, 0, 0.7);
+}
+
+/* dark navy sidebar in both themes (variables re-scoped inside it) */
+.sidebar {
+  --paper: #0b1222; --paper-2: #0f172a; --paper-3: rgba(255, 255, 255, 0.07); --card: rgba(255, 255, 255, 0.06);
+  --ink: #f1f5f9; --ink-2: #cbd5e1; --ink-3: #7c8aa5; --line: rgba(255, 255, 255, 0.08); --line-2: rgba(255, 255, 255, 0.14);
+  background: #0f172a; border-right: none; color: var(--ink);
+}
+[data-theme='dark'] .sidebar { background: #070b16; --paper-2: #070b16; }
+.sidebar .new-chat { background: var(--primary-grad); color: #fff; border: none; box-shadow: 0 8px 20px -8px rgba(99, 102, 241, 0.7); }
+.sidebar .new-chat svg { color: #fff; }
+.sidebar .new-chat kbd { background: rgba(255, 255, 255, 0.16); border-color: transparent; color: #e0e7ff; }
+.sidebar .conv.active { background: rgba(255, 255, 255, 0.09); box-shadow: none; }
+.sidebar .conv.active::before { background: var(--coral); }
+.sidebar .conv-group { color: #64748b; }
+.sidebar .engine i { background: var(--moss); box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2); }
+.sidebar .engine.demo i { background: var(--amber); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22); }
+.sidebar .count { background: rgba(255, 255, 255, 0.1); color: #e2e8f0; }
+
+/* brand mark + avatar: bright coral → amber */
+.brand-mark, .avatar, .welcome-mark { background: var(--brand-grad); color: #fff; box-shadow: 0 8px 22px -10px rgba(255, 107, 74, 0.8); }
+.brand-name { font-weight: 700; letter-spacing: -0.03em; }
+
+/* typography */
+.greeting { font-weight: 700; letter-spacing: -0.035em; }
+.greeting em { font-style: normal; background: linear-gradient(90deg, #4f46e5, #ec4899 55%, #ff6b4a); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.chat-title { font-weight: 600; }
+.md h2, .md h3, .md h4 { font-weight: 700; }
+.passage { font-family: var(--sans); }
+.passage::before { color: var(--violet); }
+
+/* primary actions */
+.send { background: var(--primary-grad); box-shadow: 0 8px 18px -8px rgba(79, 70, 229, 0.75); }
+.send:hover:not(:disabled) { background: var(--primary-grad); filter: brightness(1.08); }
+.msg.user .bubble { background: var(--primary-grad); color: #fff; border: none; box-shadow: 0 8px 20px -12px rgba(79, 70, 229, 0.8); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--rust) 60%, var(--line-2)); box-shadow: var(--shadow), 0 0 0 4px color-mix(in srgb, var(--rust) 14%, transparent); }
+
+/* citations + sources */
+.cite-chip { background: var(--rust-soft); color: var(--rust-2); border-color: color-mix(in srgb, var(--rust) 25%, transparent); }
+[data-theme='dark'] .cite-chip { color: #c7d2fe; }
+button.cite-chip:hover { background: var(--rust); color: #fff; }
+.source-card { border-top: 3px solid transparent; }
+.source-card:nth-child(4n + 1) { border-top-color: var(--sky); }
+.source-card:nth-child(4n + 2) { border-top-color: var(--pink); }
+.source-card:nth-child(4n + 3) { border-top-color: var(--amber); }
+.source-card:nth-child(4n + 4) { border-top-color: var(--moss); }
+.source-card:hover { border-color: var(--rust); border-top-color: var(--rust); }
+
+/* suggestions with bright icon chips */
+.suggestion svg { padding: 3px; width: 22px; height: 22px; border-radius: 7px; color: #fff; background: var(--sky); }
+.suggestion:nth-child(2) svg { background: var(--pink); }
+.suggestion:nth-child(3) svg { background: var(--amber); }
+.suggestion:nth-child(4) svg { background: var(--moss); }
+.suggestion:hover { border-color: var(--rust); }
+
+/* inspector step numbers coloured by technique group */
+.step-num { background: var(--rust-soft); color: var(--rust-2); }
+.blockquote, .md blockquote { border-left-color: var(--amber); }
+.code-block { background: #0f172a; color: #e2e8f0; border-color: #1e293b; }
+.code-head { background: #1e293b; color: #94a3b8; }
+.copy-code { color: #cbd5e1; } .copy-code:hover { background: #334155; }
+
+/* toggles, chips, tabs */
+.toggle input:checked + i { background: var(--primary-grad); }
+.chip.on { background: var(--primary-grad); border-color: transparent; }
+.tab.active { color: var(--rust-2); }
+[data-theme='dark'] .tab.active { color: #c7d2fe; }
+.dropzone svg { color: var(--violet); }
+.dropzone:hover, .dropzone.over { border-color: var(--rust); background: var(--rust-soft); }
+.doc-icon { color: var(--coral); }
+.doc-tag { background: color-mix(in srgb, var(--sky) 14%, transparent); color: var(--ink-2); }
+.badge { background: var(--moss-soft); color: #047857; }
+[data-theme='dark'] .badge { color: var(--moss); }
+.scope-pill svg, .tool-btn.active { color: var(--rust); }
+.features .bar i { background: var(--primary-grad); }
+.lg.name, .graph-svg .name { fill: var(--rust); background: var(--rust); }
+.lg.concept, .graph-svg .concept { fill: var(--moss); background: var(--moss); }
+.lg.acronym, .graph-svg .acronym { fill: var(--coral); background: var(--coral); }
+.ground.good { background: var(--moss-soft); color: #047857; }
+[data-theme='dark'] .ground.good { color: var(--moss); }
+.caret { background: var(--primary-grad); }
+.toast { background: #0f172a; }
+.live-step .dot { background: var(--moss); }
+.live-step.pending .dot { background: var(--violet); }
+[data-theme='dark'] .passage .matched { background: rgba(129, 140, 248, 0.16); box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.16); }
+[data-theme='dark'] .passage mark { background: rgba(251, 191, 36, 0.22); color: #fde68a; }

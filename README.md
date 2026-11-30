@@ -71,6 +71,16 @@ These numbers come from the offline hashing embedder. With `VOYAGE_API_KEY` set,
 | **Techniques** | **Metadata filters** | **Grounded answer** |
 | ![Techniques](docs/screenshots/techniques.png) | ![Filters](docs/screenshots/filters.png) | ![Answer](docs/screenshots/answer.png) |
 
+## 🎨 Design: "Midnight & Spark"
+
+A professional navy and slate foundation with an indigo primary colour, plus bright accents that each have a job: **coral/amber** for the brand, **emerald** for grounded answers, **rose** for errors, and **sky/pink** for categories. Headings use Plus Jakarta Sans, body text Inter, and code and metrics JetBrains Mono.
+
+<img src="docs/screenshots/palette.png" alt="Colour palette" width="900" />
+
+| Dark mode | Mobile |
+|---|---|
+| <img src="docs/screenshots/dark-mode.png" width="560" /> | <img src="docs/screenshots/mobile.png" width="260" /> |
+
 ## 🔐 Secrets
 
 API keys are never committed, logged or sent to the browser. See **[docs/SECURITY.md](docs/SECURITY.md)**.
@@ -126,7 +136,18 @@ docker build -t autumn . && docker run -p 8000:8000 --env-file .env autumn
 
 ## ☁️ Deploy on Render (free)
 
-Click **Deploy to Render** above, sign in with GitHub, paste your keys when prompted (or leave them empty for demo mode), and you'll get a public `https://autumn-xxxx.onrender.com` link. The free plan sleeps after 15 idle minutes (about 1 minute to wake), and the disk is temporary, so uploads reset on restart while sample documents reload automatically.
+Everything Render needs is in [`render.yaml`](render.yaml): a Python 3.12 web service, `pip install -r requirements.txt`, `uvicorn app.main:app`, a health check on `/api/health`, and auto-deploy on every push to `main`.
+
+1. Open **https://render.com/deploy?repo=https://github.com/Midhun-Das-L/Autumn** (or click the button at the top).
+2. Sign in with GitHub and allow Render to access the `Autumn` repository.
+3. Fill in the secrets Render asks for:
+   - `ANTHROPIC_API_KEY`: your Claude key (leave empty to run in demo mode)
+   - `VOYAGE_API_KEY`: optional, for neural embeddings and reranking
+   - `AUTUMN_ADMIN_TOKEN` is generated automatically (copy it from *Environment* if you want the admin API)
+4. Click **Apply**. The first build takes about 2–3 minutes. When the logs show `Autumn ready`, open `https://autumn-xxxx.onrender.com`.
+5. Check it works: `https://<your-app>.onrender.com/api/health` should return `{"ok": true, ...}`, and the sidebar badge shows the model in use (or "Demo mode").
+
+On the free plan the service sleeps after 15 idle minutes (about 1 minute to wake), and the disk is temporary: uploads and chats reset when the service restarts, while sample documents reload automatically. To add or change keys later, go to *Dashboard → autumn → Environment*; saving triggers a redeploy.
 
 ## ⚙️ Configuration
 

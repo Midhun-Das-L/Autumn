@@ -81,7 +81,7 @@ function setTheme(t) {
   document.documentElement.dataset.theme = t;
   store.set('autumn.theme', t);
   $('#theme-toggle').innerHTML = icon(t === 'dark' ? 'sun' : 'moon');
-  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#17110d' : '#fbf6ee';
+  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#0b1020' : '#f6f7fb';
 }
 setTheme(document.documentElement.dataset.theme || 'light');
 $('#theme-toggle').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -901,7 +901,7 @@ document.addEventListener('keydown', (e) => {
 const leaves = (() => {
   const canvas = $('#leaves');
   const ctx = canvas.getContext('2d');
-  const colors = ['#c2410c', '#e8a33d', '#9a3412', '#d97706', '#8b2e2e', '#b45309'];
+  const colors = ['#ff6b4a', '#f59e0b', '#4f46e5', '#0ea5e9', '#ec4899', '#10b981', '#8b5cf6'];
   let items = [];
   let running = false;
   let w = 0, h = 0, dpr = 1;
