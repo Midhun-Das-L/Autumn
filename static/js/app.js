@@ -954,7 +954,7 @@ const leaves = (() => {
 /* ======================================================================
    Techniques popover (per-request pipeline options)
    ====================================================================== */
-const GROUP_COLORS = { 'Build the index': '#3b82f6', 'Fix the question': '#8b5cf6', 'Pick the best context': '#eab308', 'Go further': '#ec4899', 'Measure it': '#22c55e' };
+const GROUP_COLORS = { 'Ingestion & indexing': '#0ea5e9', 'Query understanding': '#8b5cf6', 'Evidence selection': '#f59e0b', 'Advanced reasoning': '#ec4899', 'Quality assurance': '#10b981' };
 
 function effectiveOptions() {
   return { ...(state.pipeline?.defaults || {}), ...state.options };

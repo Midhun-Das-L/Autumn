@@ -1,4 +1,5 @@
-"""Technique 09 — Reranking: top 50 → re-score → best 5.
+"""Method 09 — two-stage relevance scoring: a recall-oriented first stage hands up to
+50 candidates to a precision-oriented scorer that keeps at most 5.
 
 First-stage retrieval is tuned for *recall* (cheap, broad). Reranking looks at
 each (question, passage) pair more carefully and re-orders the ~50 candidates

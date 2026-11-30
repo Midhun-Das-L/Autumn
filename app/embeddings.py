@@ -1,4 +1,5 @@
-"""Technique 02 — Embeddings: text → vectors where similar meanings land close.
+"""Method 02 — dense vector representation: encoders that turn passages into
+fixed-length vectors so semantic proximity becomes geometric proximity.
 
 Three interchangeable backends, chosen automatically (``AUTUMN_EMBEDDER=auto``):
 

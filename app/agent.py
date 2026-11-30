@@ -1,4 +1,5 @@
-"""Technique 13 — Agentic RAG: an agent decides *when* and *how* to search.
+"""Method 13 — autonomous retrieval planning: a model-driven planner chooses whether
+to search, which queries to issue and when the evidence is sufficient.
 
 With an Anthropic key, Claude runs a short tool-use loop as a **retrieval
 planner** before the answer is written:

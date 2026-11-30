@@ -1,5 +1,5 @@
-"""Fix the question: Techniques 06 (Query Rewriting), 07 (Query Decomposition)
-and 08 (HyDE).
+"""Query understanding: method 06 (conversational reformulation), 07 (multi-intent
+planning) and 08 (hypothetical-passage probe, a.k.a. HyDE).
 
 Each technique has an LLM implementation (used when an Anthropic key is set)
 and a deterministic fallback, so behaviour is predictable in demo mode and in

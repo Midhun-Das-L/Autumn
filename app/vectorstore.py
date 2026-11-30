@@ -1,4 +1,5 @@
-"""Technique 03 — Vector DB: find the closest chunks in milliseconds.
+"""Method 03 — vector index & storage: exact cosine nearest-neighbour search with
+per-tenant allow-masks, persisted in SQLite.
 
 An in-process vector index: L2-normalised float32 vectors in one contiguous
 NumPy matrix, searched with a single matrix–vector product (exact cosine

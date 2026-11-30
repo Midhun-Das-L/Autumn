@@ -1,4 +1,4 @@
-"""Pick the best context: Techniques 10 (Small-to-Big) and 11 (Context Compression).
+"""Evidence selection: method 10 (hierarchical parent expansion) and 11 (token-budgeted pruning).
 
 Small-to-Big
     Retrieval matches small *child* chunks (precise), then we hand the LLM the

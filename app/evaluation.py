@@ -1,4 +1,4 @@
-"""Measure it: Techniques 14 (Faithfulness) and 15 (Precision & Recall).
+"""Quality assurance: method 14 (claim-level grounding) and 15 (retrieval effectiveness metrics).
 
 Online (every answer)
     * **Faithfulness** — the answer is split into claims (sentences). Each claim

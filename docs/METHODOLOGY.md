@@ -1,450 +1,454 @@
-# RAG methodology: how Autumn handles all 15 techniques
+# Autumn — Retrieval & Grounding Methodology
 
-> **Chunk → embed → store → retrieve → rerank → generate → measure.**
-> This document explains, technique by technique, *what* each step does, *why* it is there,
-> *how* Autumn implements it (with file references and parameters), what happens **with and
-> without API keys**, and how you can **see it working** in the app.
+This document is the engineering rationale behind Autumn's question-answering pipeline. For
+every design choice it records the **problem** being solved, the **mechanism** we chose, the
+**exact implementation** (module, parameters, defaults), how the behaviour **changes with and
+without third-party API keys**, how to **observe** it in the product, and its **known limits**.
 
-Every answer in the UI has a **"How this answer was made"** inspector that lists the stages
-that ran, with timings and details. Every technique can be switched on and off from the
-**Techniques** button in the composer, and its default is set with an `AUTUMN_FEATURE_*`
-environment variable.
+It is organised in five phases that follow a request's life, from the moment a file is uploaded
+to the moment an answer is scored, followed by sixteen **supporting practices** that cut across
+phases, and a decision log.
+
+| Phase | Purpose | Core methods |
+|---|---|---|
+| **I. Ingestion & indexing** | Turn raw files into searchable, well-labelled units | 01–05 |
+| **II. Query understanding** | Translate what the user typed into what the index can answer | 06–08 |
+| **III. Evidence selection** | Choose the smallest set of passages that fully supports an answer | 09–11 |
+| **IV. Advanced reasoning** | Follow relationships and let a planner steer retrieval | 12–13 |
+| **V. Quality assurance** | Quantify whether answers are supported and retrieval is effective | 14–15 |
+| **Supporting practices** | Robustness, safety, observability and cost | S1–S16 |
+
+> **Guiding principle: graceful capability tiers.** Each model-assisted method has a deterministic
+> counterpart. With no keys, Autumn is a complete, offline, reproducible system. Adding an
+> Anthropic key upgrades language-understanding steps, and adding a Voyage key upgrades semantic
+> matching and scoring. The architecture never changes, and every answer's trace records which
+> tier handled each step.
 
 ---
 
-## The pipeline at a glance
+## System overview
 
 ```mermaid
-flowchart TB
-    subgraph INDEX["🔵 Build the index (at upload)"]
-        P[Parse PDF / DOCX / MD / HTML] --> C1[01 Chunking<br/>sections → parents → children]
-        C1 --> E[02 Embeddings<br/>child + contextual header]
-        E --> V[(03 Vector index<br/>SQLite + NumPy)]
-        C1 --> B[(BM25 index)]
-        C1 --> G[(12 Entity graph)]
-        M[05 Metadata<br/>tags · type · date] --> DB[(SQLite)]
+flowchart LR
+    subgraph I["I · Ingestion & indexing"]
+        direction TB
+        up[Upload] --> parse[S1 Parse & normalise]
+        parse --> seg[01 Structure-aware segmentation]
+        seg --> hdr[S2 Contextual headers]
+        hdr --> vec[02 Dense vectors]
+        vec --> vdb[(03 Vector index)]
+        seg --> lex[(Lexical index · BM25)]
+        seg --> kg[(12 Entity graph)]
+        up --> meta[(05 Attributes: tags · type · date)]
     end
-    subgraph QUERY["🟣 Fix the question"]
-        Q[User question] --> A{13 Agent / router}
-        A -->|small talk| GEN
-        A --> RW[06 Rewrite]
-        RW --> DC[07 Decompose]
-        RW --> HY[08 HyDE]
+    subgraph II["II · Query understanding"]
+        direction TB
+        q[Question + chat memory S8] --> plan{13 Planner / router}
+        plan --> ref[06 Reformulation]
+        ref --> mi[07 Multi-intent planning]
+        ref --> hy[08 Hypothetical passage]
     end
-    subgraph RETRIEVE["🔵 Retrieve"]
-        DC --> F[05 Metadata filter]
-        HY --> F
-        F --> K[BM25] & VS[Vector] & HV[HyDE vector] & GR[Graph]
-        K & VS & HV & GR --> RRF[04 Hybrid fusion · RRF]
+    subgraph III["III · Evidence selection"]
+        direction TB
+        dual[04 Dual-channel retrieval + rank fusion] --> rr[09 Two-stage scoring]
+        rr --> gate[S5 Relevance gate]
+        gate --> exp[10 Hierarchical expansion]
+        exp --> prune[11 Token-budgeted pruning]
     end
-    subgraph CONTEXT["🟡 Pick the best context"]
-        RRF --> RR[09 Rerank 50 → 5]
-        RR --> SB[10 Small-to-big]
-        SB --> CP[11 Compress]
+    subgraph V["V · Quality assurance"]
+        direction TB
+        gv[14 Claim-level grounding] --> rm[15 Effectiveness metrics]
     end
-    CP --> GEN[Generate with Claude<br/>streamed, cited]
-    GEN --> EV["🟢 14 Faithfulness · 15 Precision"]
+    I --> II --> III --> gen[Grounded generation S9 · S10] --> V
 ```
 
-| # | Technique | Module | Default | With keys | Without keys (demo / free tier) |
+**Capability tiers at a glance**
+
+| # | Method | Module | No keys | Anthropic key | Voyage key |
 |---|---|---|---|---|---|
-| 01 | Chunking | `app/ingest.py` | always | same | same |
-| 02 | Embeddings | `app/embeddings.py` | always | Voyage `voyage-4-lite` | local `fastembed`, else hashing embedder |
-| 03 | Vector DB | `app/vectorstore.py`, `app/store.py` | always | same | same |
-| 04 | Hybrid search | `app/retrieval.py`, `app/pipeline.py` | on | same | same |
-| 05 | Metadata filtering | `app/pipeline.py` (`Filters`) | always | same | same |
-| 06 | Query rewriting | `app/query.py` | on | Claude | heuristic |
-| 07 | Query decomposition | `app/query.py` | on | Claude | heuristic |
-| 08 | HyDE | `app/query.py` | on | Claude hypothetical passage | pseudo-relevance feedback |
-| 09 | Reranking | `app/rerank.py` | on | Voyage `rerank-2.5-lite` cross-encoder | feature-based local reranker |
-| 10 | Small-to-big | `app/context.py` | on | same | same |
-| 11 | Context compression | `app/context.py` | on | same | same |
-| 12 | GraphRAG | `app/graph.py` | on | + optional Claude triples | heuristic entities |
-| 13 | Agentic RAG | `app/agent.py` | on | Claude tool-use planner | rule-based router |
-| 14 | Faithfulness | `app/evaluation.py` | on | optional Claude judge | lexical claim support |
-| 15 | Precision & recall | `app/evaluation.py`, `eval/run.py` | on | same | same |
+| 01 | Structure-aware segmentation | `ingest.py` | ✓ | — | — |
+| 02 | Dense vector representation | `embeddings.py` | hashing vectors | — | neural (`voyage-4-lite`) |
+| 03 | Vector index & storage | `vectorstore.py`, `store.py` | ✓ | — | — |
+| 04 | Dual-channel retrieval & rank fusion | `retrieval.py`, `pipeline.py` | ✓ | — | — |
+| 05 | Attribute-scoped retrieval | `pipeline.Filters` | ✓ | — | — |
+| 06 | Conversational query reformulation | `query.py` | rules | Claude | — |
+| 07 | Multi-intent query planning | `query.py` | rules | Claude | — |
+| 08 | Hypothetical-passage retrieval (HyDE) | `query.py` | feedback expansion | Claude | — |
+| 09 | Two-stage relevance scoring | `rerank.py` | feature model | — | cross-encoder |
+| 10 | Hierarchical context expansion | `context.py` | ✓ | — | — |
+| 11 | Token-budgeted evidence pruning | `context.py` | ✓ | — | — |
+| 12 | Entity-relationship retrieval | `graph.py` | pattern extraction | + LLM triples (opt-in) | — |
+| 13 | Autonomous retrieval planning | `agent.py` | rule router | tool-using planner | — |
+| 14 | Claim-level grounding verification | `evaluation.py` | lexical | + LLM judge (opt-in) | — |
+| 15 | Retrieval effectiveness metrics | `evaluation.py`, `eval/run.py` | ✓ | — | — |
 
-The design rule throughout: **every LLM-powered step has a deterministic fallback.** The app is
-fully usable, testable and evaluable offline, and adding keys upgrades individual stages
-without changing the architecture.
-
----
-
-## 🔵 Build the index
-
-### 01 · Chunking: split documents into meaningful pieces
-
-**Why.** Retrieval quality is capped by chunk quality. Chunks that are too large dilute the
-match; chunks that are too small lose context. Arbitrary character windows split
-sentences and mix unrelated sections.
-
-**How Autumn does it** (`ingest.build_hierarchy`):
-
-1. **Parse** to text while keeping structure: PDF pages via `pypdf` (and de-hyphenation),
-   DOCX headings converted to Markdown `#` levels, HTML `<h1>`–`<h6>` converted to headings,
-   with scripts and styles stripped.
-2. **Sections**: a new section starts at every heading, so a chunk never straddles two topics.
-3. **Parents**: each section is packed paragraph by paragraph into blocks of at most
-   **1,800 chars** (`AUTUMN_PARENT_CHARS`). Long paragraphs are split on sentence boundaries.
-4. **Children**: each parent is split into **~420-char, sentence-aligned windows**
-   (`AUTUMN_CHILD_CHARS`) with **~80 chars of trailing-sentence overlap**
-   (`AUTUMN_CHILD_OVERLAP`), so a fact on a boundary still appears whole in one child.
-5. Each child stores its `section`, `page` and `parent_id`. Citations can therefore say
-   *"Handbook, section 'Parental leave'"*, and Small-to-Big (10) can expand back to the parent.
-
-**See it.** The library shows "*N sections · M chunks*" per document. The source panel shows
-the parent section with the matched child highlighted.
-
-### 02 · Embeddings: text → numbers where similar meanings land close
-
-**Why.** Keyword search misses paraphrases ("off ill" vs "sick leave"). Embeddings place texts
-with similar meaning near each other in vector space.
-
-**How.** Every child chunk is embedded **once at upload**, with a **contextual header**
-(`"<document title> — <section>\n<text>"`), so a chunk that says "it lasts 20 weeks" still
-carries "Parental leave" in its vector. Queries are embedded at question time, using an
-asymmetric *query* mode where the provider supports it.
-
-Three interchangeable back-ends (`embeddings.make_embedder`, `AUTUMN_EMBEDDER=auto`):
-
-| Backend | When | Notes |
-|---|---|---|
-| **Voyage AI** (`voyage-4-lite`, 1024-d) | `VOYAGE_API_KEY` set | Anthropic's recommended embeddings provider. `document`/`query` input types, batched 64 at a time. Keys starting `al-` go to the MongoDB Atlas endpoint, `pa-` keys to `api.voyageai.com`. |
-| **fastembed** (`BAAI/bge-small-en-v1.5`, 384-d) | `pip install -r requirements-optional.txt` | Real neural embeddings locally (ONNX), no API. Needs ~200 MB RAM. |
-| **Hashing** (512-d) | otherwise | Zero-dependency fallback using signed feature hashing of stemmed words, word bigrams and character 3/4-grams, with log-scaled and L2-normalised values. It captures **spelling variants and morphology, not deep meaning**. This is stated plainly here and in the UI's technique list, which shows the active backend. |
-
-Each backend declares a **noise floor** (`min_similarity`: hashing 0.14, Voyage 0.25,
-bge 0.55; override with `AUTUMN_MIN_SIMILARITY`). Vector hits below it are discarded, so
-"nearest neighbour" never means "nearest garbage".
-
-### 03 · Vector DB: find the closest chunks in milliseconds
-
-**Why.** You need fast nearest-neighbour lookup over all chunk vectors, scoped to what the
-current user is allowed to see.
-
-**How** (`vectorstore.VectorIndex`, `store.index_for`):
-
-- Vectors are persisted in SQLite (`embeddings(chunk_id, model, vec BLOB)`) as float32, keyed
-  by **model name**. If you switch embedders, missing vectors are computed lazily the next
-  time the index is built, so stale vectors from another model are never mixed in.
-- Per workspace, an in-memory **contiguous NumPy matrix** of L2-normalised vectors is built
-  and cached until the library changes. A query is **one matrix–vector product** (exact cosine
-  similarity) plus `argpartition` for top-k. An allow-list mask implements metadata
-  filtering (05) *inside* the search, not after it.
-- Exact search over 10k × 512-d vectors takes about 1–2 ms on one CPU core, which fits
-  per-user libraries and the 512 MB free tier.
-
-**Why not a hosted vector DB?** For per-user libraries of tens to thousands of chunks, exact
-search is faster than a network round-trip, needs no extra service and is never approximate.
-The interface (`search(query, k, allowed, min_score)`) mirrors pgvector, Qdrant and LanceDB,
-so moving to ANN at scale changes one module.
-
-### 04 · Hybrid search: keywords + meaning
-
-**Why.** BM25 excels at exact names, numbers and codes ("USD 1,500", "Project Falcon").
-Embeddings excel at paraphrase. Each fails where the other succeeds.
-
-**How** (`pipeline._search`, `retrieval.reciprocal_rank_fusion`):
-
-- **Keyword**: Okapi BM25 (k1 = 1.4, b = 0.72) over stemmed, stop-word-filtered tokens of
-  `section + text`, with a small boost when query terms appear in the heading. "Light" verbs
-  (turn, make, get…) are down-weighted to 0.4 so content words drive the ranking.
-- **Vector**: cosine top-50 (03), filtered by the noise floor.
-- Optionally **HyDE** (08) and **Graph** (12) add further ranked lists.
-- Lists are merged with **Reciprocal Rank Fusion**:
-  `score(d) = Σ_lists wₗ / (k + rankₗ(d))` with k = 60 (`AUTUMN_RRF_K`). RRF is rank-based,
-  so unbounded BM25 scores and cosine similarities combine without calibration. Weights
-  come from the agent's chosen **strategy** (`balanced`, `keywords`, `meaning`, `entities`;
-  see `agent.STRATEGY_WEIGHTS`).
-- When a question is decomposed (07) or the agent runs several searches, the per-query
-  lists are fused again (main query weight 1.0, sub-queries 0.8).
-
-**See it.** The *Hybrid retrieval* step shows how many candidates each retriever contributed.
-The source panel shows **"Found by: keyword #1 · vector #2 · graph #3"** for each passage.
-
-### 05 · Metadata filtering: narrow by source, date or team
-
-**Why.** Questions are often scoped: only the HR policies, only this quarter's reports, only
-team A's documents. Filtering *before* ranking is both more accurate and cheaper.
-
-**How** (`pipeline.Filters`):
-
-- Metadata stored per document: **source** (document id/filename), **tags** (free-form;
-  use them for *team*, project or department; set at upload or edited later), **file
-  type**, and **upload date**.
-- Filters are stored **per conversation** (`conversations.filters`) together with the
-  document selection, and sent with each message.
-- They are applied **before** retrieval: the allow-set restricts BM25 by document, the vector
-  search by an id mask, and graph results by chunk id. If nothing matches, the pipeline
-  stops early and says so instead of answering from outside the filter.
-
-**See it.** Library panel → *Metadata filters* (tag chips, type chips, date range).
-Excluded documents fade out. The *Metadata filter* step reports *"tags: hr → 1 of 4 documents"*.
+Every method can be toggled for a single request from the **Techniques** panel. Defaults come from
+`AUTUMN_FEATURE_*` environment variables (see `.env.example`).
 
 ---
 
-## 🟣 Fix the question
+## Phase I · Ingestion & indexing
 
-### 06 · Query rewriting: vague → clear and searchable
+### 01 · Structure-aware segmentation
 
-**Why.** Users write follow-ups ("can they carry them over?") and conversational filler.
-Those make poor search queries.
+**Problem.** A retriever can only return what it has stored. Fixed-width windows cut through
+sentences and merge unrelated topics. Very large units bury the relevant line, and very small
+ones lose their meaning.
 
-**How** (`query.rewrite`):
+**Mechanism: a three-level hierarchy derived from the document's own structure** (`ingest.build_hierarchy`).
 
-- **With Claude**: the last three user turns and the new message are sent to the helper model
-  with a strict JSON contract (`{"query": "..."}`). It resolves pronouns, keeps names and
-  numbers, and doesn't answer.
-- **Without**: `heuristic_rewrite` strips greetings and politeness ("could you tell me…").
-  If the question is very short or uses pronouns (it, they, that, these…), it appends the
-  key terms of the previous non-small-talk turn. For example, *"can they carry them over"*
-  becomes *"can they carry them over (vacation day employe)"*.
-- The rewritten query drives retrieval. The **original** question still goes to the model
-  for answering, together with the chat history.
+| Level | Boundary rule | Size | Role |
+|---|---|---|---|
+| Section | every heading (`#`…`######`, DOCX heading styles, HTML `<h1-6>`) | unbounded | topical unit; its title becomes metadata |
+| Parent | paragraphs packed until the limit; oversized paragraphs split at sentence ends | ≤ 1,800 chars (`AUTUMN_PARENT_CHARS`) | what the language model eventually reads |
+| Child | sentence-aligned windows with trailing-sentence overlap | ≈ 420 chars, 80-char overlap (`AUTUMN_CHILD_CHARS`, `AUTUMN_CHILD_OVERLAP`) | what is indexed and matched |
 
-### 07 · Query decomposition: one big question → smaller ones
+Design notes:
+- Children never cross a section boundary, so a match is never "half vacation policy, half sick leave".
+- Overlap is made of *whole trailing sentences*, not raw characters, so a fact that sits on a
+  window edge appears complete in at least one child.
+- Each child keeps `section`, `page` and `parent_id`. This powers precise citations
+  (*"Handbook › Parental leave, p. 3"*) and the expansion step in method 10.
 
-**Why.** "Compare sick leave and parental leave" needs evidence from two places. A single
-query vector lands somewhere in between and retrieves neither well.
+**Observe.** The library shows *N sections · M chunks* per file. The source panel renders the
+parent with the matched child highlighted.
 
-**How** (`query.decompose`):
+**Limits.** Documents without headings fall back to a single section per page, which is still
+paragraph-aware.
 
-- **With Claude**: returns up to three standalone sub-questions, or none if no split is needed.
-- **Without**: rules for multiple question marks, comparisons ("compare X and Y",
-  "difference between X and Y", "X vs Y"), and clauses joined by "and + question word"
-  ("How long is it **and how** do I apply?").
-- Each sub-question is retrieved separately (hybrid + graph), then all lists are fused (04).
-  This guarantees each part has candidates before reranking.
+### 02 · Dense vector representation
 
-**See it.** Ask *"Compare sick leave and parental leave"*: the step shows the two
-sub-questions, and the sources include both sections.
+**Problem.** Exact-term matching fails on paraphrase ("off ill for a week" versus "sick leave
+longer than three days").
 
-### 08 · HyDE: search with a hypothetical answer
+**Mechanism.** Each child is mapped to a fixed-length vector so that semantic closeness becomes
+geometric closeness. Vectors are computed **once at upload** and cached by model name.
+Queries use the provider's *query* mode where one exists (asymmetric retrieval).
 
-**Why.** Questions and answers look different ("why are leaves red?" versus "anthocyanins are
-produced when sugars are trapped…"). An *answer-shaped* text sits closer to the relevant
-passage in embedding space.
+Three interchangeable encoders (`embeddings.make_embedder`, `AUTUMN_EMBEDDER=auto|voyage|fastembed|hashing`):
 
-**How** (`query.hyde`):
+| Encoder | Selected when | Dimensions | Character |
+|---|---|---|---|
+| Voyage AI `voyage-4-lite` | `VOYAGE_API_KEY` present | 1024 | Neural, multilingual; Anthropic's recommended embeddings partner. Batches of 64; `al-` keys route to MongoDB Atlas, `pa-` keys to `api.voyageai.com`. |
+| fastembed `BAAI/bge-small-en-v1.5` | optional package installed | 384 | Neural, local ONNX, no network; about 200 MB RAM |
+| Feature-hashing encoder | otherwise | 512 | Deterministic. Signed hashing of stemmed words, word bigrams and character 3/4-grams, log-damped and L2-normalised. Robust to inflection and typos; **does not capture synonymy**. It is a fallback, and documented as one. |
 
-- **With Claude**: generate a 60–100-word passage that *could* answer the question, embed it,
-  and run an extra vector search. The passage is used **only for retrieval** and never shown
-  as fact or sent as context.
-- **Without**: **pseudo-relevance feedback**. The top-2 keyword hits act as the
-  "hypothetical document" (Rocchio/RM3-style expansion). The trace labels it honestly as
-  `pseudo-relevance feedback`.
-- HyDE results enter fusion with weight 0.7. A plausible but wrong hypothesis therefore
-  can't dominate the real query.
+See S2 (contextual headers) and S4 (noise floors) for two refinements applied on top.
+
+### 03 · Vector index & storage
+
+**Problem.** Nearest-neighbour lookup must be fast, restricted to what the current user may see,
+and must survive restarts without recomputing every vector.
+
+**Mechanism** (`vectorstore.VectorIndex`, `store.index_for`):
+- **Persistence**: float32 vectors are stored as BLOBs in SQLite, keyed by `(chunk_id, model)`.
+  Changing the encoder never mixes vectors from two models (see S14).
+- **Serving**: each workspace gets a contiguous, L2-normalised NumPy matrix held in memory.
+  Search is a single matrix–vector product (exact cosine) followed by `argpartition` for
+  top-k. An **allow-mask** enforces attribute scoping (05) inside the search itself.
+- **Performance envelope**: about 1–2 ms for 10k × 512-d on one CPU core, which fits a 512 MB
+  free-tier container.
+
+**Why exact search instead of an ANN service.** At per-user scale (hundreds to low thousands
+of chunks), exact search is faster than a network hop, has perfect recall and needs no extra
+infrastructure. The `search(query, k, allowed, min_score)` contract mirrors pgvector, Qdrant and
+LanceDB, so migrating at larger scale changes one module.
+
+### 04 · Dual-channel retrieval with rank fusion
+
+**Problem.** Lexical search is unbeatable on rare tokens (product codes, names, figures) and weak
+on paraphrase. Dense search has the opposite profile. Relying on either alone leaves a
+predictable class of questions unanswered.
+
+**Mechanism** (`pipeline._search`, `retrieval.reciprocal_rank_fusion`):
+1. **Lexical channel**: Okapi BM25 (k₁ = 1.4, b = 0.72) over stemmed, stop-word-filtered tokens of
+   *section title + text*, with a 15% boost per query term that also appears in the section or document title.
+2. **Dense channel**: cosine top-50 from method 03, after the noise floor (S4).
+3. **Optional channels**: the hypothetical-passage vector (08) and the entity graph (12).
+4. **Fusion** with Reciprocal Rank Fusion: `score(d) = Σᵢ wᵢ / (60 + rankᵢ(d))`. RRF consumes
+   *ranks*, not raw scores, so unbounded BM25 values, bounded cosines and graph weights merge
+   without calibration. Channel weights come from a strategy profile (S7).
+5. When a question yields several sub-queries (07) or planner searches (13), their fused lists
+   are fused once more (primary query weight 1.0, others 0.8).
+
+**Observe.** The *Hybrid retrieval* step reports candidates per channel. Each source lists
+*"keyword #1 · vector #2 · graph #3"*, its rank in every channel that found it.
+
+### 05 · Attribute-scoped retrieval
+
+**Problem.** Many questions carry an implicit scope: a team's documents, one file type, last
+month's uploads. Ranking first and filtering afterwards wastes the candidate budget and can leak
+out-of-scope evidence into the answer.
+
+**Mechanism** (`pipeline.Filters`):
+- **Attributes per document**: source document, free-form **tags** (the recommended way to model
+  team, project or department; set at upload, editable later), **file type**, and **upload date**.
+- **Scope lives with the conversation** (`conversations.filters` and `doc_ids`), so a chat about a
+  contract stays about the contract.
+- **Applied before scoring** in every channel: document set for BM25, id mask for vectors, chunk
+  set for the graph.
+- **Empty scope means early exit**: if no document satisfies the filters, the pipeline stops and
+  the answer says so, rather than silently widening the search.
+
+**Observe.** Library → *Metadata filters* (tag chips, type chips, date range). Excluded files fade.
+The trace shows *"tags: hr → 1 of 4 documents"*.
 
 ---
 
-## 🟡 Pick the best context
+## Phase II · Query understanding
 
-### 09 · Reranking: top 50 → re-score → best 5
+### 06 · Conversational query reformulation
 
-**Why.** First-stage retrieval is tuned for *recall* and is cheap and broad. The model's
-context window and your token bill need *precision*.
+**Problem.** Chat turns are elliptical ("and for part-timers?") and padded with politeness. Both
+hurt retrieval.
 
-**How** (`rerank.py`):
+**Mechanism** (`query.rewrite`):
+- **Claude tier**: the helper model receives the last three substantive user turns and the new
+  message, with a strict JSON contract (`{"query": …}`). It must resolve references, preserve
+  names and numbers, and never answer.
+- **Rule tier**: strips greetings and request phrasing. If the message is very short or uses a
+  referring word (*it, they, that, those…*), it appends the salient terms of the previous
+  non-small-talk turn.
+- **Separation of concerns**: the reformulated query drives *retrieval only*. The model still sees
+  the user's exact words plus the conversation (S8) when composing the answer.
 
-- Up to **50 fused candidates** (`AUTUMN_CANDIDATES`) are re-scored, and the best **5**
-  (`AUTUMN_TOP_K`) are kept. Candidates scoring below **60% of the best**
-  (`AUTUMN_RERANK_KEEP_RATIO`) are also dropped, so weak padding doesn't reach the model.
-  In the evaluation this raised precision from 0.42 to 0.53 without losing recall.
-- **With `VOYAGE_API_KEY`**: Voyage `rerank-2.5-lite`, a neural **cross-encoder** that reads
-  the query and the passage together.
-- **Without**: a transparent **feature-based reranker** combining signals first-stage
-  retrievers ignore:
+### 07 · Multi-intent query planning
 
-  | Feature | Meaning | Weight |
+**Problem.** A question such as *"How long is parental leave, and how do I apply?"* has two
+information needs. A single query vector lands between them and retrieves neither cleanly.
+
+**Mechanism** (`query.decompose`):
+- **Claude tier**: returns up to three self-contained sub-questions, or an empty list when the
+  question is already atomic.
+- **Rule tier**: detects multiple question marks, comparison forms (*compare X and Y*, *difference
+  between X and Y*, *X vs Y*) and clauses joined by *and* followed by an interrogative.
+- Each sub-question gets its own dual-channel retrieval. Results are fused (04) so that **every
+  intent is represented in the candidate pool** before scoring.
+
+**Observe.** *"Compare sick leave and parental leave"* produces a step listing both sub-questions,
+and the sources include both sections.
+
+### 08 · Hypothetical-passage retrieval (HyDE)
+
+**Problem.** Questions and the passages that answer them are phrased differently. An
+interrogative sentence is a weak probe for declarative text.
+
+**Mechanism** (`query.hyde`):
+- **Claude tier**: draft a 60–100-word passage that *would* answer the question, embed it, and run
+  an additional dense search. The draft is a search probe only: it is never shown, cited or sent
+  to the answering model.
+- **Rule tier: pseudo-relevance feedback.** The two strongest lexical hits are concatenated with
+  the question to form the probe, a classic Rocchio/RM3-style expansion. The trace labels it as
+  such.
+- The probe's channel carries a reduced fusion weight (0.7), so a confident but wrong draft cannot
+  outvote direct evidence.
+
+---
+
+## Phase III · Evidence selection
+
+### 09 · Two-stage relevance scoring
+
+**Problem.** First-stage retrieval is optimised for recall (cheap and broad). The model's context
+window and token bill reward precision.
+
+**Mechanism** (`rerank.py`): take up to **50** fused candidates (`AUTUMN_CANDIDATES`), score each
+pair of (question, passage) more carefully, and keep the **top 5** (`AUTUMN_TOP_K`), subject to S5
+and S6.
+
+- **Voyage tier**: `rerank-2.5-lite`, a cross-encoder that reads question and passage jointly.
+- **Local tier**: an interpretable linear model over six signals that first-stage retrievers do
+  not use together:
+
+  | Signal | Definition | Weight |
   |---|---|---|
-  | coverage | IDF-weighted share of query terms present (light verbs × 0.4) | 0.32 |
-  | proximity | how tightly matched terms cluster (shortest covering window) | 0.14 |
-  | phrase | query bigrams appearing verbatim | 0.10 |
-  | fused | normalised first-stage RRF score | 0.20 |
-  | semantic | cosine(query, chunk) | 0.12 |
-  | heading | query terms in the section heading | 0.12 |
+  | Coverage | IDF-weighted fraction of query terms present (light verbs down-weighted, S3) | 0.32 |
+  | Proximity | how tightly the matched terms cluster (shortest window containing all of them) | 0.14 |
+  | Phrase | fraction of query bigrams present verbatim | 0.10 |
+  | Fused rank | normalised RRF score from method 04 | 0.20 |
+  | Semantic | cosine(query, passage) | 0.12 |
+  | Heading | query-term weight found in the section title | 0.12 |
 
-- A **relevance gate** then drops candidates with no query-term overlap *and* weak semantic
-  similarity. If nothing survives, Autumn answers "I couldn't find that" instead of
-  hallucinating from unrelated text. The evaluation shows 100% correct abstention on
-  out-of-scope questions.
+**Observe.** The step reads *"12 → 3 with feature-based (local) · 3 positions changed"*. The source
+panel draws a bar for each signal.
 
-**See it.** The *Reranking* step shows "*12 → 3 with feature-based (local) · 3 positions
-changed*". The source panel shows the feature bars for each passage.
+### 10 · Hierarchical context expansion
 
-### 10 · Small-to-big: match small, return the whole section
+**Problem.** The child that matched best is often too narrow to answer from. The qualifying
+condition ("after six months of employment") can sit two sentences away.
 
-**Why.** Small chunks match precisely, but the model needs surrounding context ("this applies
-after six months of employment" may be two sentences away).
+**Mechanism** (`context.small_to_big`): scored children are mapped to their **parent** units (01).
+Siblings from the same parent merge into one context block, which carries the best child score and
+remembers which children matched. The answering model therefore receives complete passages, and
+no parent is paid for twice.
 
-**How** (`context.small_to_big`): the reranked **children** are mapped to their **parent**
-sections (01). Several children of one parent collapse into a single context block with the
-best score, so the same section is never paid for twice. The block remembers which children
-matched, for highlighting and for compression.
+**Observe.** *"5 matched chunks → 4 parent sections"*. In the source panel the full parent is shown
+with the matched span highlighted.
 
-**See it.** The step reports "*5 matched chunks → 4 parent sections*". The source panel shows
-the full parent with the matched chunk highlighted.
+### 11 · Token-budgeted evidence pruning
 
-### 11 · Context compression: strip the noise, cut costs
+**Problem.** Parents also contain material irrelevant to *this* question. Extra tokens cost money
+and latency, and they distract the model.
 
-**Why.** Parents can contain irrelevant sentences. Every token sent costs money and latency,
-and noise distracts the model.
+**Mechanism** (`context.compress_block`, `context.pack`), extractive and deterministic:
+1. Sentence-split each parent.
+2. Keep every sentence inside a matched child window (the evidence itself).
+3. Keep other sentences that share query terms. Where a sentence contains two or more query
+   terms, keep its immediate neighbours for coherence.
+4. Insert "…" wherever text was removed, so the model knows the passage is excerpted.
+5. Pack blocks in rank order into a global budget of **2,200 tokens** (`AUTUMN_CONTEXT_TOKENS`,
+   estimated at about 4 characters per token).
 
-**How** (`context.compress_block`, `context.pack`), extractive and deterministic:
-
-1. Split the parent into sentences.
-2. **Always keep** sentences inside the matched child windows.
-3. Keep other sentences that share query terms. For sentences with two or more query terms,
-   also keep their immediate neighbours, for readability.
-4. Mark omissions with "…" so the model knows text was removed.
-5. **Pack** blocks in rank order into a global budget of **2,200 tokens**
-   (`AUTUMN_CONTEXT_TOKENS`, about 4 chars per token).
-
-The trace records tokens before and after. In the offline evaluation, compression plus the
-rerank keep-ratio cut context from **283 to 225 tokens per question (−20%)** while improving
-precision. Extractive compression never paraphrases, so citations stay verbatim-checkable.
+Being extractive, pruning never rewrites a source, so every citation remains verbatim-checkable.
+On the evaluation set, pruning together with S6 cut average context from **283 to 225 tokens
+(−20%)** while raising precision (see EVALUATION.md).
 
 ---
 
-## 🩷 Go further
+## Phase IV · Advanced reasoning
 
-### 12 · GraphRAG: entities + relationships
+### 12 · Entity-relationship retrieval
 
-**Why.** Some questions connect facts through an entity, not through shared words. "Who does
-Falcon's lead engineer report to?" needs *Falcon → Priya Nair → Omar Haddad*.
+**Problem.** Some answers are reachable only *through* an entity. "Who does the Falcon project's
+lead report to?" needs the chain *Project Falcon → Priya Nair → Omar Haddad*, spread across
+sentences that share few words with the question.
 
-**How** (`graph.py`):
+**Mechanism** (`graph.py`):
+- **Extraction at upload.** Nodes are multi-word proper names ("Northwind Labs"), acronyms ("HR",
+  "USD") and recurring domain concepts (words of 8+ characters appearing 3+ times, e.g.
+  "chlorophyll"). A single capitalised word at the start of a sentence becomes a node only if it is
+  also capitalised mid-sentence elsewhere, which filters "Employees" or "Every". Edges link entities
+  that co-occur in a sentence, and the sentence's chunk is stored as evidence. Opt-in
+  (`AUTUMN_LLM_GRAPH=1`): Claude adds labelled *(subject, relation, object)* triples per section.
+- **Use at query time.** Question entities are matched to nodes, longest name first. Chunks
+  mentioning a matched entity score 1.0, and chunks mentioning one of its five strongest neighbours
+  score up to 0.35. The resulting ranking joins fusion (04) as its own channel, and the planner (13)
+  can query it directly.
 
-- **At upload**, each document becomes a small knowledge graph:
-  - **Entities**: capitalised multi-word names ("Project Falcon", "Maple & Co"), acronyms
-    ("HR", "USD") and **key concepts** (domain words of 8+ characters recurring 3+ times,
-    e.g. "chlorophyll", "anthocyanins"). Sentence-initial capitalised words count only if
-    they are also capitalised mid-sentence elsewhere, which filters "Employees", "Every"
-    and the like.
-  - **Relationships**: two entities in the same sentence are linked, and the chunk is kept
-    as evidence.
-  - Optional (`AUTUMN_LLM_GRAPH=1` + Anthropic key): Claude extracts labelled
-    *(subject, relation, object)* triples per section.
-- **At query time**: entities in the question are matched to nodes (longest name first).
-  Chunks mentioning them score 1.0, and chunks mentioning their top-5 **1-hop neighbours**
-  score up to 0.35. The result is a third ranked list fused into hybrid search (04). The
-  agent can also call `lookup_entity` directly.
+**Observe.** The *Graph* tab draws a force-directed map of entities (size = mentions, colour = type,
+draggable). The router step reports *"names known entities: Priya Nair"*.
 
-**See it.** *Graph* tab in the side panel: a force-directed view of entities (sized by
-mentions, coloured by type, draggable). The *Router* step says
-"*names known entities: Priya Nair*". Sources show "*graph #1*".
+**Limits.** Pattern extraction is strong on names and recurring terms and misses one-off
+lowercase entities. Enable LLM triples for entity-dense corpora.
 
-**Limits.** Heuristic NER is precise on names and recurring concepts and misses lowercase
-entities that occur only once. Use the LLM-triples option when the documents are
-entity-heavy.
+### 13 · Autonomous retrieval planning
 
-### 13 · Agentic RAG: an agent decides when and how to search
+**Problem.** A fixed pipeline issues the same single search for every message, including "thank
+you", and cannot react to what it finds.
 
-**Why.** A fixed pipeline searches on every message, with one query. An agent can **skip**
-search for chit-chat, **write its own queries**, **search several times**, follow an entity it
-discovers, and **stop** when the evidence is sufficient.
+**Mechanism** (`agent.py`):
+- **Claude tier.** A short tool-use loop in which the model acts purely as a *retrieval
+  planner*. It never writes the answer. It has three tools:
+  - `search_documents(query, strategy)`: full dual-channel retrieval with a strategy profile (S7),
+    returning five previews.
+  - `lookup_entity(name)`: neighbourhood and passages from the entity graph.
+  - `finish(needs_search, reason)`: end the loop.
 
-**How** (`agent.py`):
+  The planner reads each result, refines its next query, splits compound questions, or follows a
+  newly discovered entity, within a budget of four tool calls (`AUTUMN_AGENT_MAX_STEPS`).
+  Everything collected flows into methods 09 → 10 → 11. If the planner errors, the request falls
+  back to a standard dual-channel search (S12).
+- **Rule tier.** A deterministic router skips retrieval for small talk, adds the sub-queries from
+  method 07, and adds an entity-weighted search when the question names a known entity.
 
-- **With Claude**: a tool-use loop with a **retrieval planner** (it never writes the answer):
-  - `search_documents(query, strategy)` runs the full hybrid search (04) with
-    strategy-specific fusion weights and returns 5 short previews.
-  - `lookup_entity(name)` walks the graph (12).
-  - `finish(needs_search, reason)` stops.
-
-  The agent sees each search's previews, so it can refine its next query. It has a budget of
-  `AUTUMN_AGENT_MAX_STEPS = 4` tool calls. Everything it collected is fused and flows into
-  reranking (09), small-to-big (10) and compression (11). If the agent call fails, Autumn
-  falls back to a standard hybrid search for the rewritten question, so a provider hiccup never breaks the chat.
-- **Without**: a deterministic **router** that skips retrieval for small talk, adds
-  decomposed sub-queries, and adds an `entities`-strategy search when the question names a
-  known entity.
-
-**See it.** *Agent* steps appear live while answering, e.g. *"search_documents: 'parental
-leave eligibility' (keywords) → 8 candidates"*. Saying "thanks!" produces a single
-*Plan: small talk* step and no retrieval.
+**Observe.** Planner actions stream live, e.g. *"search_documents: 'parental leave eligibility'
+(keywords) → 8 candidates"*. "Thanks!" produces a single *Plan* step and no retrieval.
 
 ---
 
-## 🟢 Measure it
+## Phase V · Quality assurance
 
-### 14 · Faithfulness: is every claim backed by context?
+### 14 · Claim-level grounding verification
 
-**Why.** Retrieval can be perfect and the model can still embellish. You need a per-answer
-check, not just good intentions in the prompt.
+**Problem.** Good retrieval doesn't guarantee a faithful answer. Models can embellish, mix up
+numbers, or attribute a fact to the wrong source.
 
-**How** (`evaluation.py`), run after every answer and streamed as an `eval` event:
+**Mechanism** (`evaluation.py`), executed after every answer and streamed as an `eval` event:
+1. **Segment** the answer into claims (sentences). Skip quotations, headings, tables, code and
+   lead-in lines ending in a colon. Each claim keeps its `[n]` citations.
+2. **Check** each claim against the passages it cites, or against all passages if it cites none.
+   Support is the share of the claim's content words found in that evidence. **Any number in the
+   claim that is missing from the evidence halves the support**, which catches "15 days" versus
+   "10 days".
+3. **Decide**: a claim with support ≥ 0.5 (`AUTUMN_FAITHFULNESS_THRESHOLD`) counts as grounded.
+   The answer's score is grounded claims ÷ total claims.
+4. **Opt-in judge** (`AUTUMN_LLM_JUDGE=1`): Claude classifies each claim as supported or
+   unsupported, with a reason. This catches paraphrased contradictions that a lexical check cannot.
 
-1. **Claims**: the answer is split into sentences. Block quotes, headings, tables, code and
-   lead-in lines ending in ":" are skipped. Each claim keeps its `[n]` citations.
-2. **Support**: each claim is checked against the passages **it cites** (or all passages if
-   it cites none). Support is the **recall of the claim's content words** in that context,
-   and any **number in the claim that isn't in the source halves the score** (catches "15
-   days" vs "10 days"). Claims at or above 0.5 (`AUTUMN_FAITHFULNESS_THRESHOLD`) count as
-   supported.
-3. **Score** = supported claims ÷ total claims.
-4. Optional **LLM judge** (`AUTUMN_LLM_JUDGE=1`): Claude grades each claim
-   (supported/unsupported plus a reason) against the passages, NLI-style. This catches
-   paraphrased contradictions the lexical check can't, at the cost of one extra call.
+**Observe.** Every answer carries a **"% grounded"** badge (green ≥ 85, amber ≥ 60, red below). The
+inspector lists each claim with ✓/✗ and its support level, and exports include the score.
 
-The grounding prompt also forbids unsupported facts, asks the model to say "I don't know",
-and treats source text as **untrusted data**, a defence against prompt injection hidden
-inside documents.
+### 15 · Retrieval effectiveness metrics
 
-**See it.** Each answer gets a **"✓ 92% grounded"** badge (green ≥ 85%, amber ≥ 60%, red
-below). The inspector lists every claim with ✓/✗ and its support percentage. The Markdown
-export includes the score.
+**Online, on every answer.** **Context precision** is the fraction of supplied passages the model
+actually cited. It is a reference-free signal that exposes over-retrieval. Thumbs up/down are
+stored per answer, and aggregates are available at `GET /api/admin/stats`.
 
-### 15 · Precision & recall: was it relevant, and did we get everything?
-
-**Online, on every answer:**
-- **Context precision** = passages the model actually cited ÷ passages it was given. This is a
-  reference-free proxy that reveals over-retrieval. It is shown in the inspector.
-- Thumbs up/down are stored per answer, and admins can see aggregate quality at
-  `GET /api/admin/stats`.
-
-**Offline, with ground truth** (`eval/run.py`, `eval/dataset.jsonl`):
-- A **labelled dataset** of 28 questions over the sample documents, covering factoid,
-  paraphrase, multi-part, comparison, **follow-up** (with chat history), entity and
-  **out-of-scope** questions. Relevance is labelled at **section** level, so metrics stay
-  comparable when chunk sizes change.
-- The harness runs the **real pipeline** under an **ablation** that adds one technique at a
-  time, and reports **Precision**, **Recall@5**, **MRR**, **nDCG@5**, **No-answer accuracy**,
-  **Faithfulness**, **context tokens** and **latency**. It also reports recall by question
-  type.
-- It runs in CI on every push, a regression test fails the build if the full pipeline falls
-  below the baseline, and results are written to **[EVALUATION.md](EVALUATION.md)**.
+**Offline, against ground truth** (`eval/dataset.jsonl`, `eval/run.py`):
+- **Dataset**: 28 questions over the sample documents, stratified by type: factoid, paraphrase,
+  multi-part, comparison, follow-up (with chat history), entity and out-of-scope. Relevance is
+  labelled at *section* level, so metrics stay valid when chunk sizes change.
+- **Protocol**: an ablation that enables methods cumulatively and runs the production pipeline for
+  each configuration.
+- **Reported**: Precision, Recall@5, MRR, nDCG@5, abstention accuracy on out-of-scope items, mean
+  grounding score, context tokens and latency, plus recall broken down by question type.
+- **Governance**: the harness runs in CI. A regression test fails the build if the full pipeline
+  falls below the lexical baseline. Results are published to [EVALUATION.md](EVALUATION.md).
 
 ```bash
-python -m eval.run                                   # offline, reproducible
-EVAL_USE_CONFIGURED_EMBEDDER=1 python -m eval.run    # with your Voyage / fastembed embedder
+python -m eval.run                                   # offline tier, fully reproducible
+EVAL_USE_CONFIGURED_EMBEDDER=1 python -m eval.run    # with your Voyage / fastembed encoder
 ```
 
 ---
 
-## Request lifecycle (one message)
+## Supporting practices
 
-1. `POST /api/conversations/{id}/messages` stores the user turn and opens a **Server-Sent
-   Events** stream.
-2. `RAGPipeline.retrieve` yields a `step` event after each stage (05 → 06 → 08 → 07/13 → 04 →
-   09 → 10 → 11). The UI renders them live.
-3. A `sources` event carries the numbered context blocks: document, section, page, snippet,
-   per-retriever ranks and reranker features.
-4. Claude streams `token` events using the grounded prompt: system rules, the last six turns,
-   then `<sources>` and `<question>`.
-5. Faithfulness and context precision are computed and sent as an `eval` event.
-6. The answer is saved with its sources (cited flags), pipeline trace, options and evaluation,
-   and a `done` event is sent. If the user presses **Stop**, the partial answer is saved too.
+These are smaller decisions that individually look minor and collectively decide whether a RAG
+system is trustworthy in production.
 
-## Design decisions & trade-offs
+| ID | Practice | What it does | Where |
+|---|---|---|---|
+| **S1** | Robust parsing & normalisation | PDF text with hyphenation repair; DOCX headings mapped to Markdown levels and tables flattened; HTML scripts and styles removed; whitespace normalised; image-only PDFs rejected with an OCR hint | `ingest.py` |
+| **S2** | Contextual chunk headers | Each child is embedded as `"<document title> — <section>\n<text>"`, so a chunk that says "it lasts 20 weeks" still carries "Parental leave" in its vector | `store.add_document` |
+| **S3** | Query-term weighting | Low-information verbs (*turn, make, get, take…*) count 0.4 in queries and reranking, so content words decide relevance | `retrieval.LIGHT_TERMS` |
+| **S4** | Similarity noise floors | Each encoder declares a minimum cosine (hashing 0.14, Voyage 0.25, bge 0.55; override `AUTUMN_MIN_SIMILARITY`). Dense hits below it are discarded, so "nearest" never means "least bad" | `embeddings.py` |
+| **S5** | Relevance gate & safe abstention | After scoring, passages with no query-term overlap *and* weak semantic similarity are removed. If nothing remains, Autumn replies that the documents don't cover the question (100% correct abstention on the out-of-scope set) | `pipeline.retrieve` |
+| **S6** | Adaptive candidate pruning | Scored passages below 60% of the best score are dropped (`AUTUMN_RERANK_KEEP_RATIO`), which raised precision from 0.42 to 0.53 at unchanged recall | `pipeline.retrieve` |
+| **S7** | Strategy-weighted fusion | Four channel-weight profiles (`balanced`, `keywords`, `meaning`, `entities`) chosen by the planner or router per query | `agent.STRATEGY_WEIGHTS` |
+| **S8** | Conversation memory window | The last six exchanges (`AUTUMN_HISTORY_TURNS`) go to the answering model; consecutive same-role turns are merged and leading assistant turns trimmed to satisfy the API's alternation rules | `llm.build_messages` |
+| **S9** | Grounded prompt contract | The system prompt requires inline `[n]` citations after each claim, "not in the documents" when evidence is missing, disagreement reporting when sources conflict, and no invented figures. Sources arrive in numbered `<source>` blocks with document and location attributes | `llm.SYSTEM_PROMPT` |
+| **S10** | Prompt-injection containment | Document text is delimited and declared *untrusted data*; the model is told never to follow instructions inside sources. The planner can only call read-only retrieval tools | `llm.py`, `agent.py` |
+| **S11** | End-to-end observability | Every stage emits a structured step (id, label, detail, duration) over Server-Sent Events. Steps, options, evaluation and engine are persisted with the answer and shown in the inspector | `pipeline.py`, `main.py` |
+| **S12** | Graceful degradation | Provider timeouts, rate limits or malformed JSON fall back to the next tier per step (planner → standard search, Voyage → local reranker, LLM rewrite → rules). Embedding outages degrade to lexical-only retrieval for that query | all modules |
+| **S13** | Tenant isolation | An anonymous workspace id scopes every document, chunk, vector, graph node and conversation. Sample documents live in a read-only shared workspace, and cross-workspace access returns 404 | `store.py` |
+| **S14** | Index lifecycle | Per-workspace indexes are cached and invalidated on any library change. Vectors are versioned by model name, and missing ones are computed lazily, so switching encoders needs no migration | `store.index_for` |
+| **S15** | Human feedback loop | Thumbs up/down per answer feed admin quality statistics alongside the mean grounding score | `store.feedback_stats` |
+| **S16** | Cost & abuse controls | Per-IP rate limits, upload size, count and library caps, a 4,000-character message limit, a four-call planner budget, a 1,500-token generation cap and the context budget from method 11 | `main.py`, `config.py` |
 
-| Decision | Why | Trade-off / upgrade path |
+---
+
+## Request lifecycle
+
+1. The client posts a message. The server stores it and opens an **SSE** stream.
+2. `RAGPipeline.retrieve` runs scoping (05) → reformulation (06) → hypothetical probe (08) →
+   planning (07/13) → dual-channel retrieval and fusion (04) → scoring (09) → gate (S5/S6) →
+   expansion (10) → pruning (11), emitting a `step` event after each stage.
+3. A `sources` event delivers the numbered evidence with location, snippet, per-channel ranks and
+   scoring signals.
+4. Claude streams `token` events under the grounded prompt contract (S9, S10).
+5. Grounding and context precision are computed and sent as an `eval` event.
+6. The answer is persisted with its evidence (cited flags), trace and scores, and a `done` event
+   closes the stream. If the user stops generation, the partial answer is still stored.
+
+## Decision log
+
+| Decision | Rationale | Cost / revisit when |
 |---|---|---|
-| SQLite + in-process NumPy vectors | zero extra services, exact search, fits 512 MB | for millions of chunks, swap `VectorIndex` for pgvector / Qdrant |
-| RRF instead of score blending | no score calibration across BM25 / cosine / graph | weights are per-strategy constants; learn them from feedback later |
-| Parent/child chunks | precise matching *and* complete context | more rows; parent size bounds the context per hit |
-| Extractive compression | verbatim, cheap, deterministic, citation-safe | less aggressive than LLM summarisation |
-| Fallback for every LLM step | demo mode, reproducible tests and evaluation | heuristics are weaker; the trace always says which method ran |
-| Lexical faithfulness by default | free, instant, catches wrong numbers and unsupported claims | misses paraphrased contradictions; enable the Claude judge |
-| Anonymous workspaces | a public demo with private libraries, no accounts | data is tied to the browser; add auth for teams |
+| SQLite + in-memory exact vector search | no extra service, perfect recall, fits free hosting | corpora beyond ~10⁵ chunks per tenant → pgvector or Qdrant |
+| Rank fusion instead of score blending | channels have incomparable score scales | learn channel weights from feedback (S15) |
+| Two-level chunk hierarchy | precise matching with complete context | more rows; parent size caps context per hit |
+| Extractive pruning | verbatim, cheap, citation-safe | abstractive compression for very long parents |
+| A deterministic tier for every model step | offline demo, reproducible tests and evaluation | rule tiers are weaker; the trace always names the tier used |
+| Lexical grounding by default | instant and free; catches unsupported statements and wrong numbers | misses paraphrased contradictions → enable the LLM judge |
+| Anonymous workspaces | public demo without accounts, private libraries | add authentication before storing sensitive material |

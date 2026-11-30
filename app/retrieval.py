@@ -1,10 +1,10 @@
 """Lexical retrieval (Okapi BM25), heuristic query rewriting and rank fusion.
 
-* BM25 is the *keyword* half of Technique 04 (Hybrid Search): exact terms,
+* BM25 is the lexical channel of method 04 (dual-channel retrieval): exact terms,
   names, codes and numbers that embeddings tend to blur.
 * ``reciprocal_rank_fusion`` merges ranked lists from BM25, vectors, HyDE,
   the entity graph and sub-queries without needing comparable scores.
-* ``build_query`` is the no-LLM fallback for Technique 06 (Query Rewriting).
+* ``build_query`` is the rule-tier support for method 06 (query reformulation).
 """
 from __future__ import annotations
 

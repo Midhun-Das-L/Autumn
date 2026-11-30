@@ -1,4 +1,4 @@
-"""Technique 12 — GraphRAG: entities + relationships.
+"""Method 12 — entity-relationship retrieval (knowledge-graph RAG).
 
 At ingest time every document is turned into a small knowledge graph:
 

@@ -93,7 +93,7 @@ class Settings:
     child_overlap: int = field(default_factory=lambda: _int("AUTUMN_CHILD_OVERLAP", 80))
 
     # ---- retrieval
-    candidates: int = field(default_factory=lambda: _int("AUTUMN_CANDIDATES", 50))  # 09: top 50 → rerank
+    candidates: int = field(default_factory=lambda: _int("AUTUMN_CANDIDATES", 50))  # 09: first-stage candidates handed to the scorer
     top_k: int = field(default_factory=lambda: _int("AUTUMN_TOP_K", 5))  # → best 5
     min_similarity: float | None = field(default_factory=lambda: float(os.environ["AUTUMN_MIN_SIMILARITY"]) if os.getenv("AUTUMN_MIN_SIMILARITY") else None)
     rerank_keep_ratio: float = field(default_factory=lambda: _float("AUTUMN_RERANK_KEEP_RATIO", 0.6))

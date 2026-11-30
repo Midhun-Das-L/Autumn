@@ -21,27 +21,27 @@ Upload PDFs, Word files or Markdown, ask questions in plain language, and get st
 
 ---
 
-## Chunk → embed → store → retrieve → rerank → generate → measure
+## Methodology in five phases
 
-Every stage of a modern RAG system is implemented, can be switched on and off per request, and is explained in **[docs/METHODOLOGY.md](docs/METHODOLOGY.md)**.
+Autumn's pipeline follows a request from upload to scored answer. Each of the 15 core methods can be toggled per request, is traced in the UI, and is written up with its rationale, parameters and limits in **[docs/METHODOLOGY.md](docs/METHODOLOGY.md)**, along with 16 supporting practices (relevance gating, contextual headers, injection containment, observability and more).
 
-| | # | Technique | How Autumn does it |
+| Phase | # | Method | Implementation in Autumn |
 |---|---|---|---|
-| 🔵 **Build the index** | 01 | **Chunking** | Heading-aware *sections → parents (≤1,800 chars) → children (~420 chars, sentence-aligned, overlapping)* |
-| | 02 | **Embeddings** | Voyage AI (`voyage-4-lite`) · local `fastembed` · zero-dependency hashing fallback, with a contextual title/section header per chunk |
-| | 03 | **Vector DB** | float32 vectors persisted in SQLite plus an in-memory NumPy index: exact cosine top-k in about 1 ms, with an allow-list mask |
-| | 04 | **Hybrid search** | BM25 + vectors (+ HyDE + graph) fused with **Reciprocal Rank Fusion** |
-| | 05 | **Metadata filtering** | Per-chat filters by **document, tag/team, file type and upload date**, applied *before* ranking |
-| 🟣 **Fix the question** | 06 | **Query rewriting** | Claude turns follow-ups into standalone queries (heuristic fallback) |
-| | 07 | **Query decomposition** | Multi-part and comparison questions are split and retrieved separately |
-| | 08 | **HyDE** | Search with the embedding of a Claude-written hypothetical passage (pseudo-relevance feedback offline) |
-| 🟡 **Pick the best context** | 09 | **Reranking** | Top 50 → best 5 with the Voyage `rerank-2.5-lite` cross-encoder, or a transparent 6-feature local reranker, plus a relevance gate |
-| | 10 | **Small-to-big** | Match small child chunks and give the model their whole parent section |
-| | 11 | **Context compression** | Extractive sentence selection within a 2,200-token budget; tokens saved are reported |
-| 🩷 **Go further** | 12 | **GraphRAG** | Entity and relationship graph from every document; question entities pull in related passages; interactive graph view |
-| | 13 | **Agentic RAG** | A Claude tool-use planner decides *whether* to search, *what* to search for and *when* it has enough (rule-based router offline) |
-| 🟢 **Measure it** | 14 | **Faithfulness** | Every claim is checked against the passages it cites, giving a "% grounded" badge (optional Claude judge) |
-| | 15 | **Precision & recall** | Online context precision per answer; an offline ablation harness with P, R@5, MRR, nDCG on a labelled set, run in CI |
+| **I · Ingestion & indexing** | 01 | Structure-aware segmentation | Heading-bounded sections → parents (≤ 1,800 chars) → sentence-aligned children (~420 chars) with whole-sentence overlap |
+| | 02 | Dense vector representation | Voyage `voyage-4-lite`, local `fastembed`, or a feature-hashing fallback; each chunk encoded with its title and section |
+| | 03 | Vector index & storage | SQLite-persisted float32 vectors served from an in-memory NumPy matrix: exact cosine search with a tenant allow-mask |
+| | 04 | Dual-channel retrieval | BM25 + dense similarity (+ hypothetical-passage and graph channels) merged by Reciprocal Rank Fusion with strategy weights |
+| | 05 | Attribute-scoped retrieval | Per-chat scope by document, tag/team, file type and upload date, enforced *before* scoring |
+| **II · Query understanding** | 06 | Conversational reformulation | Elliptical follow-ups resolved into standalone queries (Claude, or rules offline) |
+| | 07 | Multi-intent planning | Compound and comparative questions split into sub-queries, each retrieved on its own |
+| | 08 | Hypothetical-passage probe (HyDE) | A drafted answer-like passage used as an extra dense probe (feedback expansion offline) |
+| **III · Evidence selection** | 09 | Two-stage scoring | ≤ 50 candidates re-scored by the Voyage cross-encoder or an interpretable 6-signal model; ≤ 5 pass the relevance gate |
+| | 10 | Parent expansion | Matched children swapped for their complete parent passage, de-duplicated |
+| | 11 | Evidence pruning | Off-topic sentences removed under a 2,200-token budget, with savings reported |
+| **IV · Advanced reasoning** | 12 | Entity-relationship retrieval | Entity graph built at upload; question entities pull in connected passages; interactive graph view |
+| | 13 | Autonomous retrieval planner | Claude tool-use loop decides whether to search, writes its own queries and stops when evidence suffices (rule router offline) |
+| **V · Quality assurance** | 14 | Claim-level grounding | Each answer sentence verified against its cited passages, giving a "% grounded" badge (optional Claude judge) |
+| | 15 | Retrieval effectiveness | Live context precision; offline P, R@5, MRR and nDCG ablation on a labelled set, enforced in CI |
 
 **Every LLM-powered step has a deterministic fallback**, so the app runs fully offline (demo mode), the tests are reproducible, and adding API keys upgrades individual stages without changing the architecture.
 

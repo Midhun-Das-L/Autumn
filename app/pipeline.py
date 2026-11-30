@@ -26,7 +26,7 @@ from .rerank import Candidate, rerank
 
 @dataclass
 class Filters:
-    """Technique 05 — metadata filtering: narrow by source, date, tag/team or type."""
+    """Method 05 — attribute-scoped retrieval by document, tag/team, file type and upload date."""
 
     doc_ids: list[int] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)

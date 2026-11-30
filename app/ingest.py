@@ -105,7 +105,7 @@ def parse_document(filename: str, data: bytes) -> list[Page]:
 
 
 # --------------------------------------------------------------------------- chunking
-# Technique 01 (Chunking) + 10 (Small-to-Big).
+# Method 01 (structure-aware segmentation) + groundwork for 10 (parent expansion).
 #
 # Documents are split into a two-level hierarchy:
 #   section  → the text under one heading
