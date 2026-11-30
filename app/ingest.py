@@ -105,12 +105,40 @@ def parse_document(filename: str, data: bytes) -> list[Page]:
 
 
 # --------------------------------------------------------------------------- chunking
+# Technique 01 (Chunking) + 10 (Small-to-Big).
+#
+# Documents are split into a two-level hierarchy:
+#   section  → the text under one heading
+#   parent   → a section (or a piece of a long section) of up to ~1,800 chars;
+#              this is what the LLM eventually reads
+#   child    → ~420-char, sentence-aligned windows inside a parent with a small
+#              overlap; these are what we embed and search
+# Small, focused children give precise matches; returning the parent gives the
+# model the surrounding context it needs to answer well.
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])")
+
+
+@dataclass
+class ParentChunk:
+    index: int
+    page: int
+    section: str
+    text: str
+    children: list["Chunk"]
+
+
+def _sentences(text: str) -> list[str]:
+    out = []
+    for block in re.split(r"\n+", text):
+        block = block.strip()
+        if block:
+            out += [s.strip() for s in _SENTENCE_SPLIT.split(block) if s.strip()]
+    return out
 
 
 def _split_long(paragraph: str, limit: int) -> list[str]:
-    """Split an oversized paragraph on sentence boundaries (or hard-wrap as a last resort)."""
+    """Split an oversized paragraph on sentence boundaries (hard-wrap as a last resort)."""
     if len(paragraph) <= limit:
         return [paragraph]
     parts, buf = [], ""
@@ -127,52 +155,85 @@ def _split_long(paragraph: str, limit: int) -> list[str]:
     return parts
 
 
-def chunk_pages(pages: list[Page], chunk_chars: int = 900, overlap: int = 150) -> list[Chunk]:
-    """Paragraph-aware chunking that keeps the nearest heading as context and
-    carries a small tail of the previous chunk forward for continuity."""
-    chunks: list[Chunk] = []
-    section = ""
+def _sections(pages: list[Page]) -> list[tuple[int, str, list[str]]]:
+    """(page, heading, paragraphs) groups — a new group starts at every heading."""
+    groups: list[tuple[int, str, list[str]]] = []
+    heading = ""
     for page in pages:
-        buf: list[str] = []
-        size = 0
-        buf_section = section
-
-        def flush():
-            nonlocal buf, size
-            text = "\n\n".join(buf).strip()
-            if text:
-                chunks.append(Chunk(len(chunks), page.number, buf_section, text))
-                tail = text[-overlap:]
-                cut = tail.find(" ")
-                tail = tail[cut + 1 :] if 0 <= cut < len(tail) - 1 else tail
-                buf, size = ([tail], len(tail)) if overlap and len(text) > overlap else ([], 0)
-            else:
-                buf, size = [], 0
-
+        current: list[str] = []
         for raw in re.split(r"\n\s*\n", page.text):
             para = raw.strip()
             if not para:
                 continue
-            m = _HEADING.match(para.split("\n", 1)[0])
+            first, _, rest = para.partition("\n")
+            m = _HEADING.match(first.strip())
             if m:
-                # a new heading starts a new chunk so sections stay coherent
-                if size > overlap * 1.5:
-                    flush()
+                if current:
+                    groups.append((page.number, heading, current))
+                heading = m.group(2).strip()
+                current = []
+                para = rest.strip()
+                if not para:
+                    continue
+            current.append(para)
+        if current:
+            groups.append((page.number, heading, current))
+    return groups
+
+
+def _children(text: str, limit: int, overlap: int) -> list[str]:
+    sents = _sentences(text)
+    windows, buf = [], []
+    size = 0
+    for s in sents:
+        for piece in _split_long(s, limit):
+            if size + len(piece) > limit and buf:
+                windows.append(" ".join(buf))
+                # carry trailing sentences forward as overlap
+                carry, csize = [], 0
+                for prev in reversed(buf):
+                    if csize + len(prev) > overlap:
+                        break
+                    carry.insert(0, prev)
+                    csize += len(prev)
+                buf, size = carry, csize
+            buf.append(piece)
+            size += len(piece) + 1
+    if buf:
+        tail = " ".join(buf)
+        if not windows or not windows[-1].endswith(tail):
+            windows.append(tail)
+    return windows or [text]
+
+
+def build_hierarchy(pages: list[Page], parent_chars: int = 1800, child_chars: int = 420, child_overlap: int = 80) -> list[ParentChunk]:
+    parents: list[ParentChunk] = []
+    child_idx = 0
+    for page_no, heading, paras in _sections(pages):
+        buf: list[str] = []
+        size = 0
+        blocks: list[str] = []
+        for para in paras:
+            for piece in _split_long(para, parent_chars):
+                if size + len(piece) > parent_chars and buf:
+                    blocks.append("\n\n".join(buf))
                     buf, size = [], 0
-                section = m.group(2).strip()
-                buf_section = section
-            for piece in _split_long(para, chunk_chars):
-                if size + len(piece) > chunk_chars and size > 0:
-                    flush()
-                    buf_section = section
                 buf.append(piece)
                 size += len(piece) + 2
-        if buf and "\n\n".join(buf).strip():
-            text = "\n\n".join(buf).strip()
-            # avoid emitting a chunk that is only the carried-over overlap
-            if not chunks or not chunks[-1].text.endswith(text) or chunks[-1].page != page.number:
-                chunks.append(Chunk(len(chunks), page.number, buf_section, text))
-    return chunks
+        if buf:
+            blocks.append("\n\n".join(buf))
+        for block in blocks:
+            kids = []
+            for text in _children(block, child_chars, child_overlap):
+                kids.append(Chunk(child_idx, page_no, heading, text))
+                child_idx += 1
+            parents.append(ParentChunk(len(parents), page_no, heading, block, kids))
+    return parents
+
+
+def chunk_pages(pages: list[Page], chunk_chars: int = 900, overlap: int = 150) -> list[Chunk]:
+    """Flat chunking (children only) — kept for simple use and tests."""
+    return [c for p in build_hierarchy(pages, max(chunk_chars * 2, 400), chunk_chars, overlap) for c in p.children]
 
 
 def guess_title(filename: str, pages: list[Page]) -> str:

@@ -1,0 +1,7 @@
+# Secret scanning config for gitleaks (runs in CI).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Obviously fake keys used to test redaction and masking"
+paths = ['''tests/test_vault\.py''']

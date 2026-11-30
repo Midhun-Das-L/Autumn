@@ -2,176 +2,160 @@
 
 # 🍂 Autumn
 
-**A conversational AI agent that answers questions about your documents, with clickable citations.**
+**A conversational RAG agent for your documents: 15 retrieval techniques, each measured, documented and visible in the UI.**
 
-Upload PDFs, Word files or Markdown, ask questions in plain language, and get streamed answers grounded in the exact passages they came from.
+Upload PDFs, Word files or Markdown, ask questions in plain language, and get streamed answers grounded in the exact passages they came from. A "How this answer was made" inspector and a faithfulness score come with every reply.
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![Claude](https://img.shields.io/badge/LLM-Claude-c2410c)
-![RAG](https://img.shields.io/badge/RAG-BM25-8b2e2e)
+![Voyage](https://img.shields.io/badge/embeddings-Voyage%20AI-5b6b3a)
+![Hybrid RAG](https://img.shields.io/badge/RAG-hybrid%20%C2%B7%20graph%20%C2%B7%20agentic-8b2e2e)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Midhun-Das-L/Autumn)
 
-<img src="docs/screenshots/source-panel.png" alt="Autumn answering a question with citations and the source panel open" width="900" />
+<img src="docs/screenshots/inspector.png" alt="Autumn answer with the pipeline inspector open" width="900" />
 
 </div>
 
 ---
 
-## ✨ Highlights
+## Chunk → embed → store → retrieve → rerank → generate → measure
 
-**Conversation**
-- **Token-by-token streaming** over Server-Sent Events, with a live "searching → found N passages → writing" status
-- **Multi-turn memory**: follow-ups like *"can they carry them over?"* reuse context from earlier turns, both in the prompt and in retrieval
-- **Stop**, **regenerate**, **copy**, 👍/👎 **feedback**, and **export to Markdown**
-- **Chat history** grouped by date (Today, Yesterday, Previous 7 days), with search, **pin**, **rename** and delete
+Every stage of a modern RAG system is implemented, can be switched on and off per request, and is explained in **[docs/METHODOLOGY.md](docs/METHODOLOGY.md)**.
 
-**Grounded answers (RAG)**
-- Inline citations `[1]` become chips. Click one to open the **source panel**, which shows the full passage with matching terms highlighted, plus the document, section, page and relevance score
-- Source cards separate passages that were **cited** from ones that were only **retrieved**
-- A strict grounding prompt: the model says when the documents don't contain the answer instead of guessing
-- **Per-chat document scope**: choose which files each conversation searches
+| | # | Technique | How Autumn does it |
+|---|---|---|---|
+| 🔵 **Build the index** | 01 | **Chunking** | Heading-aware *sections → parents (≤1,800 chars) → children (~420 chars, sentence-aligned, overlapping)* |
+| | 02 | **Embeddings** | Voyage AI (`voyage-4-lite`) · local `fastembed` · zero-dependency hashing fallback, with a contextual title/section header per chunk |
+| | 03 | **Vector DB** | float32 vectors persisted in SQLite plus an in-memory NumPy index: exact cosine top-k in about 1 ms, with an allow-list mask |
+| | 04 | **Hybrid search** | BM25 + vectors (+ HyDE + graph) fused with **Reciprocal Rank Fusion** |
+| | 05 | **Metadata filtering** | Per-chat filters by **document, tag/team, file type and upload date**, applied *before* ranking |
+| 🟣 **Fix the question** | 06 | **Query rewriting** | Claude turns follow-ups into standalone queries (heuristic fallback) |
+| | 07 | **Query decomposition** | Multi-part and comparison questions are split and retrieved separately |
+| | 08 | **HyDE** | Search with the embedding of a Claude-written hypothetical passage (pseudo-relevance feedback offline) |
+| 🟡 **Pick the best context** | 09 | **Reranking** | Top 50 → best 5 with the Voyage `rerank-2.5-lite` cross-encoder, or a transparent 6-feature local reranker, plus a relevance gate |
+| | 10 | **Small-to-big** | Match small child chunks and give the model their whole parent section |
+| | 11 | **Context compression** | Extractive sentence selection within a 2,200-token budget; tokens saved are reported |
+| 🩷 **Go further** | 12 | **GraphRAG** | Entity and relationship graph from every document; question entities pull in related passages; interactive graph view |
+| | 13 | **Agentic RAG** | A Claude tool-use planner decides *whether* to search, *what* to search for and *when* it has enough (rule-based router offline) |
+| 🟢 **Measure it** | 14 | **Faithfulness** | Every claim is checked against the passages it cites, giving a "% grounded" badge (optional Claude judge) |
+| | 15 | **Precision & recall** | Online context precision per answer; an offline ablation harness with P, R@5, MRR, nDCG on a labelled set, run in CI |
 
-**Documents**
-- Drag and drop anywhere: **PDF, DOCX, Markdown, TXT, HTML, CSV, JSON**
-- Paragraph- and heading-aware chunking with overlap, so citations know their section
-- Three sample documents are pre-loaded, so the demo works immediately
+**Every LLM-powered step has a deterministic fallback**, so the app runs fully offline (demo mode), the tests are reproducible, and adding API keys upgrades individual stages without changing the architecture.
 
-**UI / UX**
-- Warm, editorial "autumn" design: serif headings, paper tones, falling-leaf welcome animation
-- **Light and dark themes**, fully **responsive** (mobile drawer and sidebar), `prefers-reduced-motion` respected
-- Keyboard shortcuts, auto-growing composer, a hand-written **safe Markdown renderer** (tables, code blocks with copy, lists, quotes)
+## 📊 Measured, not assumed
 
-**Production touches**
-- **Anonymous workspaces**: each browser gets a private library and chat history, so a public demo never mixes users' data
-- **Rate limiting**, upload size and count limits, input validation (Pydantic), and HTML escaping everywhere
-- **Demo mode**: with no API key, Autumn still works end to end using an extractive answerer, so a deployment never breaks
-- Tested end to end (pytest spins up a real server and parses the SSE stream), with CI on Python 3.11–3.13, a Dockerfile and one-click Render deploy
+Ablation on the labelled evaluation set ([full results](docs/EVALUATION.md), produced by `python -m eval.run`):
 
-## 📸 Screenshots
+| Configuration | Precision | Recall@5 | MRR | No-answer ✓ | Context tokens |
+|---|---|---|---|---|---|
+| BM25 only | 0.49 | 0.96 | 0.88 | 1.00 | 283 |
+| **Full pipeline** | **0.53** | **0.96** | **0.92** | **1.00** | **225 (−20%)** |
 
-| Welcome | Grounded answer |
-|---|---|
-| ![Welcome](docs/screenshots/welcome.png) | ![Answer](docs/screenshots/answer.png) |
-| **Library & uploads** | **Dark mode** |
-| ![Library](docs/screenshots/library.png) | ![Dark](docs/screenshots/dark-mode.png) |
+These numbers come from the offline hashing embedder. With `VOYAGE_API_KEY` set, run `EVAL_USE_CONFIGURED_EMBEDDER=1 python -m eval.run` to measure true semantic embeddings.
 
-<p align="center"><img src="docs/screenshots/mobile.png" width="280" alt="Mobile" /></p>
+## ✨ The experience
+
+- **Live pipeline**: watch each stage (filter → rewrite → HyDE → retrieve → rerank → small-to-big → compress) appear while Autumn works, then expand **"How this answer was made"** for timings and details
+- **Clickable citations** `[1]` open a source panel showing the **parent section with the matched chunk highlighted**, the **rank from each retriever** and the **reranker signal bars**
+- **Grounding badge** on every answer, with a ✓/✗ claim-by-claim breakdown
+- **Techniques panel**: toggle any technique and compare answers
+- **Library** with drag-and-drop upload, **tags for teams and projects**, metadata filters, and an **entity graph** view
+- Streaming answers, stop/regenerate, copy, feedback, Markdown export, pinned/searchable history, light and dark themes, mobile layout, keyboard shortcuts
+
+| Live pipeline | Source panel | Entity graph |
+|---|---|---|
+| ![Live](docs/screenshots/live-pipeline.png) | ![Source](docs/screenshots/source-panel.png) | ![Graph](docs/screenshots/graph.png) |
+| **Techniques** | **Metadata filters** | **Grounded answer** |
+| ![Techniques](docs/screenshots/techniques.png) | ![Filters](docs/screenshots/filters.png) | ![Answer](docs/screenshots/answer.png) |
+
+## 🔐 Secrets
+
+API keys are never committed, logged or sent to the browser. See **[docs/SECURITY.md](docs/SECURITY.md)**.
+
+- **Where they go**: environment variables (Render dashboard / `docker -e`), **secret files** (`/etc/secrets/…` on Render, `/run/secrets/…` with Docker), or a git-ignored `.env` for local development (`cp .env.example .env`)
+- **How they're protected**: a masked `Secret` type (prints `sk-ant…a1b2`), log redaction of key-like strings, booleans-only exposure in `/api/config`, constant-time admin token checks, and **gitleaks** secret scanning in CI
+- `render.yaml` declares `ANTHROPIC_API_KEY` / `VOYAGE_API_KEY` with `sync: false` (you enter them in the dashboard) and auto-generates `AUTUMN_ADMIN_TOKEN`
 
 ## 🏗️ Architecture
-
-```mermaid
-flowchart LR
-    U[Browser UI<br/>vanilla JS] -- "REST + SSE<br/>X-Workspace header" --> A[FastAPI]
-    A --> I[Ingest<br/>parse → chunk]
-    I --> DB[(SQLite<br/>docs · chunks · chats)]
-    A --> R[BM25 retriever<br/>query rewriting for follow-ups]
-    R --> DB
-    R --> P[Grounded prompt<br/>numbered sources]
-    P --> C[Claude<br/>streaming]
-    C -- tokens --> A
-    A -- "sources · token · done" --> U
-```
-
-**Request lifecycle for one question**
-1. The UI posts the message; the server stores it and opens an SSE stream.
-2. **Retrieval**: the question becomes weighted BM25 terms. Short or pronoun-heavy follow-ups borrow terms from the previous turns. Results are filtered by the chat's document scope and diversified so one file can't crowd out the others.
-3. A `sources` event is sent first, so the UI can show what was found immediately.
-4. The **prompt** contains the system rules, the last N turns of history, then the numbered `<source>` blocks and the question.
-5. Claude streams `token` events; the UI renders Markdown progressively and turns `[n]` into citation chips.
-6. On completion (or if the user stops it), the answer is saved with its sources, marking which ones were actually cited, and a `done` event is sent.
-
-**Why BM25 instead of a vector DB?** It needs no embedding API, adds no cost, and fits comfortably in a 512 MB free-tier container. Answers are also easy to explain, because you can see exactly which terms matched. The `Retriever` interface is small, so adding embeddings or hybrid search later only changes `app/retrieval.py`.
 
 ```
 autumn/
 ├── app/
-│   ├── main.py        # FastAPI routes, SSE streaming, rate limiting
-│   ├── ingest.py      # PDF/DOCX/HTML/MD parsing + heading-aware chunking
-│   ├── retrieval.py   # tokenizer, BM25 index, follow-up query building
-│   ├── llm.py         # Claude streaming client, RAG prompt, demo answerer
-│   ├── store.py       # SQLite persistence, workspace isolation, index cache
-│   └── config.py      # environment-driven settings
-├── static/            # index.html, css/app.css, js/app.js, js/markdown.js
-├── seed_docs/         # sample documents loaded on startup
-└── tests/             # unit + end-to-end API tests
+│   ├── main.py         # FastAPI routes, SSE streaming, orchestration, admin API
+│   ├── pipeline.py     # retrieve(): plan → rewrite → decompose → filter → retrieve → fuse → rerank → small-to-big → compress
+│   ├── ingest.py       # 01 parsing + hierarchical chunking
+│   ├── embeddings.py   # 02 Voyage / fastembed / hashing embedders
+│   ├── vectorstore.py  # 03 NumPy vector index
+│   ├── retrieval.py    # 04 BM25, tokenizer, RRF fusion
+│   ├── query.py        # 06 rewrite · 07 decompose · 08 HyDE
+│   ├── rerank.py       # 09 Voyage cross-encoder / feature reranker
+│   ├── context.py      # 10 small-to-big · 11 compression
+│   ├── graph.py        # 12 entity graph extraction + graph retrieval
+│   ├── agent.py        # 13 Claude tool-use planner + rule-based router
+│   ├── evaluation.py   # 14 faithfulness · 15 precision / recall metrics
+│   ├── llm.py          # Claude client, grounded prompt, offline answerer
+│   ├── store.py        # SQLite: docs, parents, chunks, embeddings, graph, chats
+│   ├── vault.py        # secrets: loading, masking, redaction
+│   └── config.py       # settings + per-technique switches
+├── eval/               # labelled dataset + ablation harness (writes docs/EVALUATION.md)
+├── static/             # vanilla-JS UI: chat, inspector, techniques, filters, graph
+├── seed_docs/          # sample documents loaded at startup
+├── tests/              # unit, end-to-end SSE, secrets and eval-regression tests
+└── docs/               # METHODOLOGY · SECURITY · EVALUATION
 ```
 
 ## 🚀 Run locally
 
 ```bash
-git clone https://github.com/Midhun-Das-L/Autumn.git
-cd Autumn
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+git clone https://github.com/Midhun-Das-L/Autumn.git && cd Autumn
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-
-export ANTHROPIC_API_KEY=sk-ant-...   # optional: omit to run in demo mode
-uvicorn app.main:app --reload
+cp .env.example .env                                   # optional: add ANTHROPIC_API_KEY / VOYAGE_API_KEY
+uvicorn app.main:app --reload                          # → http://localhost:8000
 ```
 
-Open <http://localhost:8000>.
-
-Run the tests:
-
 ```bash
-pip install -r requirements-dev.txt
-pytest -q
-```
-
-Or with Docker:
-
-```bash
-docker build -t autumn .
-docker run -p 8000:8000 -e ANTHROPIC_API_KEY=sk-ant-... autumn
+pip install -r requirements-dev.txt && pytest -q       # tests
+python -m eval.run                                     # retrieval ablation → docs/EVALUATION.md
+pip install -r requirements-optional.txt               # optional local neural embeddings (fastembed)
+docker build -t autumn . && docker run -p 8000:8000 --env-file .env autumn
 ```
 
 ## ☁️ Deploy on Render (free)
 
-1. Click **Deploy to Render** above and sign in with GitHub.
-2. When prompted, paste your `ANTHROPIC_API_KEY`, or leave it empty for demo mode.
-3. Render builds from `render.yaml` and gives you a public `https://autumn-xxxx.onrender.com` URL.
-
-> On the free plan the service sleeps after 15 idle minutes (the first request then takes about a minute), and the disk is temporary: uploaded documents and chats are cleared when the service restarts. The sample documents are reloaded automatically.
+Click **Deploy to Render** above, sign in with GitHub, paste your keys when prompted (or leave them empty for demo mode), and you'll get a public `https://autumn-xxxx.onrender.com` link. The free plan sleeps after 15 idle minutes (about 1 minute to wake), and the disk is temporary, so uploads reset on restart while sample documents reload automatically.
 
 ## ⚙️ Configuration
 
-All settings are optional environment variables (see `.env.example`):
+Every setting is an environment variable. The full list with comments is in [`.env.example`](.env.example). Highlights:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | *(empty → demo mode)* | Enables Claude answers |
-| `AUTUMN_MODEL` | `claude-haiku-5-5` | Any Claude model id, e.g. `claude-sonnet-5-5` |
-| `AUTUMN_TOP_K` | `6` | Passages retrieved per question |
-| `AUTUMN_CHUNK_CHARS` / `AUTUMN_CHUNK_OVERLAP` | `900` / `150` | Chunking |
-| `AUTUMN_HISTORY_TURNS` | `6` | Conversation turns sent to the model |
-| `AUTUMN_MAX_UPLOAD_MB` / `AUTUMN_MAX_DOCS` | `10` / `25` | Upload limits per workspace |
-| `AUTUMN_CHAT_RATE` / `AUTUMN_RATE_WINDOW` | `20` / `300` | Messages per IP per window (seconds) |
+| `AUTUMN_MODEL` / `AUTUMN_HELPER_MODEL` | `claude-haiku-5-5` | answer model / model for rewrite, decompose, HyDE, agent, judge |
+| `AUTUMN_EMBEDDER` | `auto` | `voyage` · `fastembed` · `hashing` |
+| `AUTUMN_FEATURE_<NAME>` | `true` | default for each technique (`HYBRID`, `REWRITE`, `DECOMPOSE`, `HYDE`, `RERANK`, `SMALL_TO_BIG`, `COMPRESS`, `GRAPH`, `AGENTIC`, `EVALUATE`) |
+| `AUTUMN_CANDIDATES` / `AUTUMN_TOP_K` | `50` / `5` | rerank 50 → 5 |
+| `AUTUMN_CONTEXT_TOKENS` | `2200` | compression budget |
+| `AUTUMN_LLM_JUDGE` / `AUTUMN_LLM_GRAPH` | `false` | Claude-graded faithfulness / Claude triple extraction |
 
 ## 🔌 API
 
 | Method & path | Description |
 |---|---|
-| `GET /api/config` · `GET /api/health` | Runtime info |
-| `GET/POST /api/documents` · `DELETE /api/documents/{id}` | Library (multipart upload, field `files`) |
-| `GET /api/chunks/{id}` | Full passage for the source panel |
-| `GET /api/suggestions?doc_ids=` | Starter questions from document headings |
-| `GET/POST/DELETE /api/conversations` | List, create, clear |
-| `GET/PATCH/DELETE /api/conversations/{id}` | Read, rename / pin / set document scope, delete |
-| `POST /api/conversations/{id}/messages` | **SSE**: `sources` → `token`… → `done` (or `error`) |
-| `POST /api/conversations/{id}/regenerate` | **SSE**: re-answer the last question |
-| `POST /api/messages/{id}/feedback` | `{ "value": 1 \| 0 \| -1 }` |
-| `GET /api/conversations/{id}/export` | Markdown download |
+| `GET /api/config` · `/api/health` · `/api/pipeline` | runtime info, technique catalogue with the active implementation of each |
+| `GET/POST /api/documents` · `PATCH/DELETE /api/documents/{id}` | library: multipart upload (`files`, `tags`), edit tags |
+| `GET /api/chunks/{id}` | a chunk plus its parent section (source panel) |
+| `GET /api/graph?doc_ids=` | entity graph |
+| `GET/POST/DELETE /api/conversations` · `GET/PATCH/DELETE /api/conversations/{id}` | chats, document scope, metadata filters, pin, rename |
+| `POST /api/conversations/{id}/messages` | **SSE**: `step`… → `sources` → `token`… → `eval` → `done` (body: `content`, `filters`, `options`) |
+| `POST /api/conversations/{id}/regenerate` | **SSE**: re-answer with optional new `options` |
+| `GET /api/conversations/{id}/export` | Markdown with sources and faithfulness |
+| `GET /api/admin/stats` · `POST /api/admin/eval` | `Authorization: Bearer $AUTUMN_ADMIN_TOKEN` |
 
-Every endpoint expects an `X-Workspace` header (an anonymous id generated by the browser).
-
-## 🗺️ Roadmap
-
-- Hybrid retrieval (BM25 + embeddings) with re-ranking
-- OCR for scanned PDFs
-- Persistent storage (Postgres) and user accounts
-- Agent tools: summarising whole documents, comparing two files, extracting tables
+All user endpoints expect an `X-Workspace` header (an anonymous id generated by the browser).
 
 ## 📄 License
 

@@ -29,6 +29,9 @@ const state = {
   conv: null, // current conversation (null = new chat)
   messages: [],
   pendingScope: [], // doc ids chosen before the first message of a new chat
+  pendingFilters: {}, // metadata filters chosen before the first message
+  pipeline: null, // technique catalogue from /api/pipeline
+  options: (() => { try { return JSON.parse(store.get('autumn.options', '{}')) || {}; } catch { return {}; } })(),
   streaming: null, // { controller, el, text, sources }
   source: null, // { message, n }
   stick: true,
@@ -99,6 +102,7 @@ function closeDrawer() {
 function setTab(tab) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
   $$('.drawer-body').forEach((p) => (p.hidden = p.dataset.pane !== tab));
+  if (tab === 'graph') loadGraph();
 }
 $$('.tab').forEach((t) => (t.onclick = () => setTab(t.dataset.tab)));
 $('#close-drawer').onclick = closeDrawer;
@@ -109,6 +113,45 @@ $('#scope-pill').onclick = $('#scope-btn').onclick = () => openDrawer('library')
    Documents / library
    ====================================================================== */
 const scope = () => (state.conv ? state.conv.doc_ids : state.pendingScope) || [];
+const filtersOf = () => (state.conv ? state.conv.filters : state.pendingFilters) || {};
+
+function docMatchesFilters(d, f = filtersOf()) {
+  if (f.tags?.length && !f.tags.some((t) => d.tags.includes(t))) return false;
+  if (f.types?.length && !f.types.includes(d.filetype)) return false;
+  const day = new Date(d.created_at * 1000).toISOString().slice(0, 10);
+  if (f.after && day < f.after) return false;
+  if (f.before && day > f.before) return false;
+  return true;
+}
+
+async function setFilters(next) {
+  const clean = { tags: next.tags || [], types: next.types || [], after: next.after || null, before: next.before || null };
+  if (state.conv) {
+    state.conv.filters = clean;
+    try { await api(`/api/conversations/${state.conv.id}`, { method: 'PATCH', body: { filters: clean } }); } catch (e) { toast(e.message, 'error'); }
+  } else state.pendingFilters = clean;
+  renderDocs();
+}
+
+function renderFilters() {
+  const f = filtersOf();
+  const tags = [...new Set(state.docs.flatMap((d) => d.tags))].sort();
+  const types = [...new Set(state.docs.map((d) => d.filetype))].sort();
+  $('#filter-tags').innerHTML = tags.map((t) => `<button class="chip ${f.tags?.includes(t) ? 'on' : ''}" data-ftag="${esc(t)}">${esc(t)}</button>`).join('') || '<span class="muted small">No tags yet</span>';
+  $('#filter-types').innerHTML = types.map((t) => `<button class="chip ${f.types?.includes(t) ? 'on' : ''}" data-ftype="${esc(t)}">.${esc(t)}</button>`).join('');
+  $('#filter-after').value = f.after || '';
+  $('#filter-before').value = f.before || '';
+}
+$('#filters').addEventListener('click', (e) => {
+  const f = { ...filtersOf() };
+  const tag = e.target.closest('[data-ftag]')?.dataset.ftag;
+  const type = e.target.closest('[data-ftype]')?.dataset.ftype;
+  if (tag) { const s = new Set(f.tags || []); s.has(tag) ? s.delete(tag) : s.add(tag); f.tags = [...s]; setFilters(f); }
+  if (type) { const s = new Set(f.types || []); s.has(type) ? s.delete(type) : s.add(type); f.types = [...s]; setFilters(f); }
+});
+$('#filter-after').onchange = (e) => setFilters({ ...filtersOf(), after: e.target.value });
+$('#filter-before').onchange = (e) => setFilters({ ...filtersOf(), before: e.target.value });
+$('#clear-filters').onclick = () => setFilters({});
 
 async function loadDocs() {
   state.docs = await api('/api/documents');
@@ -125,18 +168,22 @@ function renderDocs() {
   $('#doc-list').innerHTML = state.docs.length
     ? state.docs
         .map(
-          (d, i) => `<li class="doc" style="animation-delay:${i * 25}ms">
+          (d, i) => `<li class="doc ${docMatchesFilters(d) ? '' : 'filtered-out'}" style="animation-delay:${i * 25}ms" title="${docMatchesFilters(d) ? '' : 'Excluded by the metadata filters'}">
         <input type="checkbox" data-doc="${d.id}" ${all || sel.has(d.id) ? 'checked' : ''} aria-label="Search ${esc(d.title)}">
         <span class="doc-icon">${esc(ext(d.filename))}</span>
         <div class="doc-info"><div class="doc-title" title="${esc(d.title)}">${esc(d.title)}</div>
-        <div class="doc-meta">${d.public ? '<span class="badge">sample</span>' : ''}${d.pages > 1 ? `${d.pages} pages · ` : ''}${d.chunks} passages · ${fmtSize(d.size)}</div></div>
+        <div class="doc-meta">${d.public ? '<span class="badge">sample</span>' : ''}${d.pages > 1 ? `${d.pages} pages · ` : ''}${d.parents} sections · ${d.chunks} chunks · ${fmtSize(d.size)}</div>
+        <div class="doc-tags">${d.tags.map((t) => `<span class="doc-tag">${esc(t)}</span>`).join('')}${d.public ? '' : `<button class="doc-tag add" data-addtag="${d.id}">+ tag</button>`}</div></div>
         ${d.public ? '<span></span>' : `<button class="del" data-del="${d.id}" title="Delete document" aria-label="Delete ${esc(d.title)}">${icon('trash')}</button>`}
       </li>`
         )
         .join('')
     : '<li class="muted">No documents yet — upload one above.</li>';
 
-  const label = all ? 'All documents' : sel.size === 1 ? state.docs.find((d) => sel.has(d.id))?.title || '1 document' : `${sel.size} documents`;
+  renderFilters();
+  const f = filtersOf();
+  const nFilters = (f.tags?.length || 0) + (f.types?.length || 0) + (f.after ? 1 : 0) + (f.before ? 1 : 0);
+  const label = nFilters ? `${all ? 'All documents' : `${sel.size} documents`} · ${nFilters} filter${nFilters > 1 ? 's' : ''}` : all ? 'All documents' : sel.size === 1 ? state.docs.find((d) => sel.has(d.id))?.title || '1 document' : `${sel.size} documents`;
   $('#scope-label').textContent = label;
   $('#scope-btn-label').textContent = all ? 'All docs' : `${sel.size} doc${sel.size === 1 ? '' : 's'}`;
   $('#select-all').textContent = all ? 'Searching all' : 'Select all';
@@ -176,6 +223,14 @@ $('#doc-list').addEventListener('change', (e) => {
 });
 $('#select-all').onclick = () => setScope([]);
 $('#doc-list').addEventListener('click', async (e) => {
+  const add = e.target.closest('[data-addtag]');
+  if (add) {
+    const doc = state.docs.find((d) => d.id === Number(add.dataset.addtag));
+    const t = prompt(`Tags for “${doc.title}” (comma separated)`, doc.tags.join(', '));
+    if (t === null) return;
+    try { await api(`/api/documents/${doc.id}`, { method: 'PATCH', body: { tags: t.split(',') } }); await loadDocs(); } catch (err) { toast(err.message, 'error'); }
+    return;
+  }
   const b = e.target.closest('[data-del]');
   if (!b) return;
   const doc = state.docs.find((d) => d.id === Number(b.dataset.del));
@@ -211,6 +266,7 @@ async function uploadFiles(fileList) {
   if (!valid.length) return;
   const form = new FormData();
   valid.forEach((f) => form.append('files', f));
+  if ($('#upload-tags').value.trim()) form.append('tags', $('#upload-tags').value.trim());
   try {
     const res = await api('/api/documents', { method: 'POST', form });
     const byName = new Map(res.documents.map((d) => [d.filename, d]));
@@ -421,6 +477,7 @@ function newChat() {
   state.conv = null;
   state.messages = [];
   state.source = null;
+  state.pendingFilters = {};
   $('#thread-inner').innerHTML = '';
   $('#chat-title').textContent = 'New chat';
   history.replaceState(null, '', '/');
@@ -468,6 +525,7 @@ function messageHTML(m, i) {
       ${m.meta?.stopped ? '<div class="stopped-note">Stopped early</div>' : ''}
       ${m.meta?.error ? `<div class="error-note">${esc(m.meta.error)}</div>` : ''}
       ${sourcesHTML(m, i)}
+      ${inspectorHTML(m)}
       ${actionsHTML(m, i)}
     </div></div>`;
 }
@@ -487,6 +545,33 @@ function sourcesHTML(m, i) {
       <div class="source-cards">${shown.map(card).join('')}</div></div>`;
 }
 
+const STEP_NUM = { filter: '05', rewrite: '06', decompose: '07', hyde: '08', agent: '13', plan: '13', retrieve: '04', rerank: '09', small_to_big: '10', compress: '11' };
+
+function groundBadge(ev) {
+  const f = ev?.faithfulness;
+  if (!f || f.score == null) return '';
+  const pct = Math.round(f.score * 100);
+  const cls = pct >= 85 ? 'good' : pct >= 60 ? 'mid' : 'low';
+  return `<span class="ground ${cls}" title="Faithfulness: ${f.supported} of ${f.total} claims supported by the cited passages (${f.method})">${icon('shield')}${pct}% grounded</span>`;
+}
+
+function inspectorHTML(m) {
+  const steps = m.meta?.steps || [];
+  const ev = m.meta?.eval || {};
+  if (!steps.length && !ev.faithfulness) return '';
+  const total = steps.reduce((a, s) => a + (s.ms || 0), 0);
+  const claims = ev.faithfulness?.claims || [];
+  return `<details class="inspector">
+    <summary>${icon('flow')}<span>How this answer was made · ${steps.length} step${steps.length === 1 ? '' : 's'}${total ? ` · ${total.toFixed(0)} ms retrieval` : ''}</span><svg class="chev"><use href="#i-chev"/></svg></summary>
+    <ol class="steps">${steps.map((s) => `<li><span class="step-num">${STEP_NUM[s.id] || '··'}</span><div class="step-body"><b>${esc(s.label)}</b><span>${esc(s.detail)}</span></div><span class="step-ms">${s.ms ? `${s.ms} ms` : ''}</span></li>`).join('')}
+      ${claims.length ? `<li><span class="step-num">14</span><div class="step-body"><b>Faithfulness</b><span>${ev.faithfulness.supported}/${ev.faithfulness.total} claims supported · ${esc(ev.faithfulness.method)}</span></div><span class="step-ms">${ev.ms ?? ''} ms</span></li>
+      <li><span class="step-num">15</span><div class="step-body"><b>Context precision</b><span>${ev.cited} of ${ev.retrieved} passages cited (${Math.round((ev.context_precision || 0) * 100)}%)</span></div><span></span></li>` : ''}
+    </ol>
+    ${claims.length ? `<ul class="claims">${claims.map((c) => `<li><span class="${c.supported ? 'ok' : 'bad'}">${c.supported ? '✓' : '✗'}</span><span>${esc(c.text)}</span><span class="sup">${c.support != null ? Math.round(c.support * 100) + '%' : ''}</span></li>`).join('')}</ul>` : ''}
+    <div class="inspector-foot">${Object.entries(m.meta?.options || {}).filter(([, v]) => !v).map(([k]) => `<span class="pill">${esc(k.replace('_', '-'))} off</span>`).join('')}<span class="pill">${esc(m.meta?.embedder || '')}</span><span class="pill">${esc(m.meta?.engine || '')}</span></div>
+  </details>`;
+}
+
 function actionsHTML(m, i) {
   if (!m.id) return '';
   const isLast = i === state.messages.length - 1;
@@ -496,6 +581,7 @@ function actionsHTML(m, i) {
     ${isLast ? `<button class="act" data-action="retry" title="Regenerate">${icon('retry')}</button>` : ''}
     <button class="act ${m.feedback === 1 ? 'on' : ''}" data-action="up" data-i="${i}" title="Good answer">${icon('up')}</button>
     <button class="act ${m.feedback === -1 ? 'on' : ''}" data-action="down" data-i="${i}" title="Needs work">${icon('down')}</button>
+    ${groundBadge(m.meta?.eval)}
     <span class="meta">${secs}</span></div>`;
 }
 
@@ -564,15 +650,25 @@ async function showSource(message, n) {
     <div class="source-nav">${sources.map((x) => `<button class="${x.n === n ? 'active' : ''} ${x.cited ? 'cited' : ''}" data-nav="${x.n}" title="${esc(x.doc_title)}">${x.n}</button>`).join('')}</div>
     <div class="source-doc"><span class="doc-icon">${esc(ext(state.docs.find((d) => d.id === s.doc_id)?.filename || 'md'))}</span>
       <div><h3>${esc(s.doc_title)}</h3><p>${s.section ? esc(s.section) : 'Passage'}${s.page > 1 ? ` · page ${s.page}` : ''}</p></div></div>
+    <div class="section-label">Parent section · matched chunk highlighted</div>
     <div class="passage"><div class="skeleton"></div><div class="skeleton" style="width:85%"></div><div class="skeleton" style="width:70%"></div></div>
-    <div class="source-foot"><span>${s.cited ? 'Cited in this answer' : 'Retrieved, not cited'}</span><span>relevance ${s.score}</span></div>`;
+    <div class="source-foot"><span>${s.cited ? 'Cited in this answer' : 'Retrieved, not cited'}</span><span>score ${s.score}</span></div>
+    ${Object.keys(s.retrievers || {}).length ? `<div class="section-label">Found by (rank per retriever)</div><div class="retr-chips">${Object.entries(s.retrievers).map(([k, v]) => `<span class="retr">${esc(k)} #${v}</span>`).join('')}</div>` : ''}
+    ${s.features ? `<div class="section-label">Reranker signals</div><div class="features">${Object.entries(s.features).map(([k, v]) => `<span>${esc(k.replace('_', ' '))}</span><span class="bar"><i style="width:${Math.min(100, Math.round(v * 100))}%"></i></span><span>${Number(v).toFixed(2)}</span>`).join('')}</div>` : ''}`;
   view.querySelectorAll('[data-nav]').forEach((b) => (b.onclick = () => showSource(message, Number(b.dataset.nav))));
   try {
     const chunk = await api(`/api/chunks/${s.chunk_id}`);
     if (state.source?.n !== n) return;
-    let html = esc(chunk.text)
+    // small-to-big: show the whole parent section and highlight the child chunk(s) that matched
+    let html = esc(chunk.parent_text || chunk.text)
       .replace(/^#{1,6}\s+(.+)$/gm, '<strong>$1</strong>')
       .replace(/\*\*([^*]+)\*\*/g, '$1');
+    const child = esc(chunk.text).replace(/\*\*([^*]+)\*\*/g, '$1');
+    const at = html.indexOf(child.slice(0, 80));
+    if (at >= 0) {
+      const end = Math.min(html.length, at + child.length);
+      html = html.slice(0, at) + '<span class="matched">' + html.slice(at, end) + '</span>' + html.slice(end);
+    }
     const terms = (s.terms || []).filter((t) => t.length > 2).sort((a, b) => b.length - a.length);
     if (terms.length) {
       const re = new RegExp(`\\b(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'gi');
@@ -634,7 +730,7 @@ async function send(text) {
   autosize();
   try {
     if (!state.conv) {
-      const conv = await api('/api/conversations', { method: 'POST', body: { doc_ids: state.pendingScope } });
+      const conv = await api('/api/conversations', { method: 'POST', body: { doc_ids: state.pendingScope, filters: { tags: [], types: [], ...state.pendingFilters } } });
       state.conv = conv;
       state.messages = [];
       history.replaceState(null, '', `#/c/${conv.id}`);
@@ -648,7 +744,7 @@ async function send(text) {
   state.messages.push({ role: 'user', content });
   $('#thread-inner').insertAdjacentHTML('beforeend', messageHTML(state.messages.at(-1), state.messages.length - 1));
   scrollToBottom(true);
-  await stream(`/api/conversations/${state.conv.id}/messages`, { content });
+  await stream(`/api/conversations/${state.conv.id}/messages`, { content, options: state.options });
 }
 
 async function regenerate() {
@@ -656,7 +752,7 @@ async function regenerate() {
   // drop trailing assistant message locally
   while (state.messages.length && state.messages.at(-1).role === 'assistant') state.messages.pop();
   renderThread();
-  await stream(`/api/conversations/${state.conv.id}/regenerate`, undefined);
+  await stream(`/api/conversations/${state.conv.id}/regenerate`, { options: state.options });
 }
 
 function stopStreaming() {
@@ -668,11 +764,11 @@ async function stream(url, body) {
   $('#thread-inner').insertAdjacentHTML(
     'beforeend',
     `<div class="msg assistant last" data-live="1"><div class="avatar thinking">${icon('leaf')}</div><div class="answer">
-      <div class="status"><span class="shimmer">Searching your documents…</span></div><div class="md"></div></div></div>`
+      <div class="live-steps"><div class="live-step pending"><i class="dot"></i><span class="shimmer">Planning the search…</span></div></div><div class="md"></div></div></div>`
   );
   const el = $('#thread-inner .msg[data-live]');
   const controller = new AbortController();
-  const s = (state.streaming = { controller, el, text: '', sources: [], final: null, error: null });
+  const s = (state.streaming = { controller, el, text: '', sources: [], final: null, error: null, steps: [] });
   setStreamingUI(true);
   scrollToBottom(true);
 
@@ -723,14 +819,25 @@ async function stream(url, body) {
         }
         if (!data) continue;
         const payload = JSON.parse(data);
-        if (event === 'sources') {
+        if (event === 'step') {
+          s.steps.push(payload);
+          const box = el.querySelector('.live-steps');
+          box.querySelector('.pending')?.remove();
+          box.insertAdjacentHTML('beforeend', `<div class="live-step"><i class="dot"></i><b>${esc(payload.label)}</b><span>${esc(payload.detail)}</span></div>`);
+          box.insertAdjacentHTML('beforeend', `<div class="live-step pending"><i class="dot"></i><span class="shimmer">Working…</span></div>`);
+          scrollToBottom();
+        } else if (event === 'sources') {
           s.sources = payload.sources;
+          const box = el.querySelector('.live-steps');
+          box.querySelector('.pending')?.remove();
           const docs = new Set(payload.sources.map((x) => x.doc_id)).size;
-          el.querySelector('.status').innerHTML = payload.sources.length
-            ? `${icon('books')}<span>Found ${payload.sources.length} passage${payload.sources.length > 1 ? 's' : ''} in ${docs} document${docs > 1 ? 's' : ''}</span>`
-            : `${icon('leaf')}<span>${/^(hi|hello|hey|thanks)/i.test(state.messages.at(-1)?.content || '') ? 'Just chatting' : 'No matching passages — answering carefully'}</span>`;
-          el.querySelector('.status').classList.add('done');
+          box.insertAdjacentHTML('beforeend', `<div class="live-step pending"><i class="dot"></i><span class="shimmer">${payload.sources.length
+            ? `Writing from ${payload.sources.length} passage${payload.sources.length > 1 ? 's' : ''} in ${docs} document${docs > 1 ? 's' : ''}…`
+            : 'Writing…'}</span></div>`);
+        } else if (event === 'eval') {
+          s.eval = payload;
         } else if (event === 'token') {
+          if (!s.text) el.querySelector('.live-steps .pending')?.remove(); // keep the finished steps visible while writing
           s.text += payload.t;
           if (!raf) raf = requestAnimationFrame(paint);
         } else if (event === 'error') {
@@ -845,6 +952,100 @@ const leaves = (() => {
 })();
 
 /* ======================================================================
+   Techniques popover (per-request pipeline options)
+   ====================================================================== */
+const GROUP_COLORS = { 'Build the index': '#3b82f6', 'Fix the question': '#8b5cf6', 'Pick the best context': '#eab308', 'Go further': '#ec4899', 'Measure it': '#22c55e' };
+
+function effectiveOptions() {
+  return { ...(state.pipeline?.defaults || {}), ...state.options };
+}
+
+function renderTechniques() {
+  if (!state.pipeline) return;
+  const opts = effectiveOptions();
+  const groups = {};
+  state.pipeline.techniques.forEach((t) => (groups[t.group] ||= []).push(t));
+  $('#tech-groups').innerHTML = Object.entries(groups).map(([g, list]) => `
+    <div class="tech-group"><h4><i style="background:${GROUP_COLORS[g] || '#999'}"></i>${esc(g)}</h4>
+      ${list.map((t) => `<label class="tech" title="${esc(t.description)}"><span class="num">${t.number}</span>
+        <span class="name">${esc(t.name)}<span class="impl">${esc(t.implementation)}</span></span>
+        ${t.toggle ? `<span class="toggle"><input type="checkbox" data-opt="${t.toggle}" ${opts[t.toggle] ? 'checked' : ''}><i></i></span>` : '<span class="toggle fixed" title="Always on"><i></i></span>'}
+      </label>`).join('')}</div>`).join('');
+  const off = Object.entries(opts).filter(([, v]) => !v).length;
+  $('#techniques-label').textContent = off ? `Techniques · ${off} off` : 'Techniques';
+  $('#techniques-btn').classList.toggle('active', off > 0);
+  $('#tech-engine').textContent = state.config ? `${state.config.model} · ${state.config.embedder}` : '';
+}
+$('#tech-groups').addEventListener('change', (e) => {
+  const box = e.target.closest('[data-opt]');
+  if (!box) return;
+  // keep paired toggles (faithfulness / precision share "evaluate") in sync
+  state.options = { ...state.options, [box.dataset.opt]: box.checked };
+  store.set('autumn.options', JSON.stringify(state.options));
+  renderTechniques();
+});
+$('#techniques-btn').onclick = (e) => { e.stopPropagation(); $('#techniques').hidden = !$('#techniques').hidden; };
+$('#tech-reset').onclick = () => { state.options = {}; store.set('autumn.options', '{}'); renderTechniques(); };
+document.addEventListener('click', (e) => {
+  if (!$('#techniques').hidden && !e.target.closest('#techniques') && !e.target.closest('#techniques-btn')) $('#techniques').hidden = true;
+});
+
+/* ======================================================================
+   Entity graph (GraphRAG view)
+   ====================================================================== */
+async function loadGraph() {
+  const svg = $('#graph-svg');
+  const sel = scope();
+  try {
+    const g = await api(`/api/graph${sel.length ? `?doc_ids=${sel.join(',')}` : ''}`);
+    drawGraph(svg, g);
+    $('#graph-info').textContent = `${g.nodes.length} entities · ${g.edges.length} relationships`;
+  } catch (e) { $('#graph-info').textContent = e.message; }
+}
+
+function drawGraph(svg, g) {
+  const W = 360, H = 420;
+  const nodes = g.nodes.map((n, i) => ({ ...n, x: W / 2 + Math.cos(i * 2.4) * (60 + i * 4), y: H / 2 + Math.sin(i * 2.4) * (60 + i * 4), vx: 0, vy: 0 }));
+  const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+  const edges = g.edges.filter((e) => byId[e.source] && byId[e.target]);
+  const maxC = Math.max(1, ...nodes.map((n) => n.count));
+  // simple force simulation (repulsion + springs + gravity), run synchronously
+  for (let it = 0; it < 260; it++) {
+    for (const a of nodes) for (const b of nodes) {
+      if (a === b) continue;
+      const dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy + 0.01, f = 900 / d2;
+      a.vx += dx * f / Math.sqrt(d2); a.vy += dy * f / Math.sqrt(d2);
+    }
+    for (const e of edges) {
+      const a = byId[e.source], b = byId[e.target], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, f = (d - 70) * 0.02;
+      a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+    }
+    for (const n of nodes) {
+      n.vx += (W / 2 - n.x) * 0.004; n.vy += (H / 2 - n.y) * 0.004;
+      n.x = Math.max(24, Math.min(W - 24, n.x + n.vx * 0.5)); n.y = Math.max(18, Math.min(H - 18, n.y + n.vy * 0.5));
+      n.vx *= 0.6; n.vy *= 0.6;
+    }
+  }
+  const r = (n) => 5 + 9 * Math.sqrt(n.count / maxC);
+  const paint = () => {
+    svg.innerHTML = edges.map((e) => `<line x1="${byId[e.source].x}" y1="${byId[e.source].y}" x2="${byId[e.target].x}" y2="${byId[e.target].y}" stroke-width="${Math.min(4, 0.8 + e.weight * 0.5)}"><title>${esc(byId[e.source].label)} — ${esc(e.relation)} — ${esc(byId[e.target].label)}</title></line>`).join('')
+      + nodes.map((n, i) => `<circle class="${esc(n.type)}" data-i="${i}" cx="${n.x}" cy="${n.y}" r="${r(n)}"><title>${esc(n.label)} · ${n.count} mention${n.count > 1 ? 's' : ''}</title></circle><text x="${n.x}" y="${n.y - r(n) - 3}" text-anchor="middle">${esc(n.label.length > 22 ? n.label.slice(0, 21) + '…' : n.label)}</text>`).join('');
+  };
+  paint();
+  if (!nodes.length) svg.innerHTML = '<text x="180" y="210" text-anchor="middle">No entities yet — upload a document</text>';
+  // drag to rearrange
+  let drag = null;
+  svg.onpointerdown = (e) => { const c = e.target.closest('circle'); if (c) { drag = nodes[Number(c.dataset.i)]; svg.setPointerCapture(e.pointerId); } };
+  svg.onpointermove = (e) => {
+    if (!drag) return;
+    const pt = svg.getBoundingClientRect();
+    drag.x = ((e.clientX - pt.left) / pt.width) * W; drag.y = ((e.clientY - pt.top) / pt.height) * H;
+    paint();
+  };
+  svg.onpointerup = () => (drag = null);
+}
+
+/* ======================================================================
    Boot
    ====================================================================== */
 async function boot() {
@@ -857,7 +1058,7 @@ async function boot() {
     $('#dropzone-hint').textContent = `PDF, DOCX, Markdown, TXT, HTML · up to ${state.config.max_upload_mb} MB`;
     $('#file-input').accept = state.config.extensions.join(',');
   } catch { /* server unreachable: UI still renders */ }
-  await Promise.allSettled([loadDocs(), loadConvs()]);
+  await Promise.allSettled([loadDocs(), loadConvs(), api('/api/pipeline').then((p) => { state.pipeline = p; renderTechniques(); })]);
   const m = location.hash.match(/^#\/c\/([a-f0-9]+)/);
   if (m) await openConversation(m[1]);
   else newChat();

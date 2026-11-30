@@ -1,0 +1,4 @@
+# Local neural embeddings (Technique 02) without an API key.
+# Needs ~200 MB RAM and downloads a ~70 MB model on first start — too heavy for
+# Render's 512 MB free tier alongside the app, fine for Docker / local / paid plans.
+fastembed>=0.4

@@ -6,6 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY static ./static
 COPY seed_docs ./seed_docs
+COPY eval ./eval
 RUN useradd -m autumn && mkdir -p data && chown -R autumn /app
 USER autumn
 EXPOSE 8000

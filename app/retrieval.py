@@ -1,8 +1,10 @@
-"""Lightweight lexical retrieval (Okapi BM25) — no embedding API, no vector DB.
+"""Lexical retrieval (Okapi BM25), heuristic query rewriting and rank fusion.
 
-It runs comfortably inside a 512 MB container, which makes it a good fit for
-free-tier hosting. The `Retriever` interface is small, so swapping in an
-embedding-based or hybrid retriever later only touches this module.
+* BM25 is the *keyword* half of Technique 04 (Hybrid Search): exact terms,
+  names, codes and numbers that embeddings tend to blur.
+* ``reciprocal_rank_fusion`` merges ranked lists from BM25, vectors, HyDE,
+  the entity graph and sub-queries without needing comparable scores.
+* ``build_query`` is the no-LLM fallback for Technique 06 (Query Rewriting).
 """
 from __future__ import annotations
 
@@ -20,6 +22,12 @@ STOPWORDS = frozenset(
     while who whom why will with would you your yours yourself yourselves tell please explain describe give show
     me us also get got let lets know want need does doesn don isn wasn aren""".split()
 )
+
+# Light verbs carry little topical meaning ("why do leaves *turn* red?"); they are
+# down-weighted in queries so the content words decide the ranking.
+LIGHT_TERMS = frozenset(_t for _t in """turn make take come go use get give become happen work start keep put
+    set seem find feel look mean call try ask need change many much way thing kind lot""".split())
+LIGHT_WEIGHT = 0.4
 
 _TOKEN = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 
@@ -141,8 +149,9 @@ def build_query(question: str, history_user_messages: list[str]) -> dict[str, fl
     the previous user turns so retrieval keeps the conversation's context."""
     terms: dict[str, float] = {}
     for t in tokenize(question):
-        terms[t] = terms.get(t, 0) + 1.0
-    is_follow_up = len(terms) < 4 or bool(_FOLLOW_UP.search(question))
+        terms[t] = terms.get(t, 0) + (LIGHT_WEIGHT if t in LIGHT_TERMS else 1.0)
+    is_follow_up = len(terms) <= 2 or bool(_FOLLOW_UP.search(question))
+    history_user_messages = [h for h in history_user_messages if not is_small_talk(h)]
     if is_follow_up:
         for weight, prev in zip((0.6, 0.3), reversed(history_user_messages[-2:])):
             for t in tokenize(prev):
@@ -162,3 +171,20 @@ def highlight_terms(text: str, terms: dict[str, float]) -> list[str]:
             seen.add(lw)
             out.append(word)
     return out[:30]
+
+
+def reciprocal_rank_fusion(ranked_lists: dict[str, list[tuple[int, float]]], k: int = 60,
+                           weights: dict[str, float] | None = None) -> list[tuple[int, float, dict]]:
+    """RRF: score(d) = Σ_lists w / (k + rank_list(d)).
+
+    Rank-based, so BM25 scores (unbounded) and cosine similarities ([-1, 1]) can
+    be combined without calibration. Returns (id, fused score, per-list ranks).
+    """
+    fused: dict[int, float] = {}
+    ranks: dict[int, dict] = {}
+    for name, items in ranked_lists.items():
+        w = (weights or {}).get(name, 1.0)
+        for rank, (doc_id, _score) in enumerate(items, start=1):
+            fused[doc_id] = fused.get(doc_id, 0.0) + w / (k + rank)
+            ranks.setdefault(doc_id, {})[name] = rank
+    return sorted(((d, s, ranks[d]) for d, s in fused.items()), key=lambda x: -x[1])

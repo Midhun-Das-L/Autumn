@@ -1,0 +1,28 @@
+{"id": "q01", "question": "How many vacation days do full-time employees get?", "relevant": [["maple-co-employee-handbook.md", "Paid time off"]], "type": "factoid"}
+{"id": "q02", "question": "Can unused vacation be carried over to next year?", "relevant": [["maple-co-employee-handbook.md", "Paid time off"]], "type": "factoid"}
+{"id": "q03", "question": "can they carry them over?", "history": ["How many vacation days do employees get?"], "relevant": [["maple-co-employee-handbook.md", "Paid time off"]], "type": "follow-up"}
+{"id": "q04", "question": "How long is parental leave and who is eligible?", "relevant": [["maple-co-employee-handbook.md", "Parental leave"]], "type": "multi-part"}
+{"id": "q05", "question": "how do I apply for it?", "history": ["What is the parental leave policy?"], "relevant": [["maple-co-employee-handbook.md", "Parental leave"]], "type": "follow-up"}
+{"id": "q06", "question": "Compare sick leave and parental leave", "relevant": [["maple-co-employee-handbook.md", "Sick leave"], ["maple-co-employee-handbook.md", "Parental leave"]], "type": "comparison"}
+{"id": "q07", "question": "Do I need a doctor's note if I'm off ill for a week?", "relevant": [["maple-co-employee-handbook.md", "Sick leave"]], "type": "paraphrase"}
+{"id": "q08", "question": "How often can I work from home?", "relevant": [["maple-co-employee-handbook.md", "Working hours and remote work"]], "type": "paraphrase"}
+{"id": "q09", "question": "What are the core collaboration hours?", "relevant": [["maple-co-employee-handbook.md", "Working hours and remote work"]], "type": "factoid"}
+{"id": "q10", "question": "How much is the annual learning budget?", "relevant": [["maple-co-employee-handbook.md", "Learning and development"]], "type": "factoid"}
+{"id": "q11", "question": "Is there money for a desk and chair when I start?", "relevant": [["maple-co-employee-handbook.md", "Equipment and expenses"]], "type": "paraphrase"}
+{"id": "q12", "question": "When do performance reviews and salary reviews happen?", "relevant": [["maple-co-employee-handbook.md", "Performance reviews"]], "type": "multi-part"}
+{"id": "q13", "question": "How can I report harassment anonymously?", "relevant": [["maple-co-employee-handbook.md", "Code of conduct"]], "type": "factoid"}
+{"id": "q14", "question": "Why do leaves turn red in autumn?", "relevant": [["why-leaves-change-color.md", "Red and purple: anthocyanins"]], "type": "factoid"}
+{"id": "q15", "question": "What makes leaves yellow?", "relevant": [["why-leaves-change-color.md", "Yellow and orange: carotenoids revealed"]], "type": "factoid"}
+{"id": "q16", "question": "What triggers the colour change in trees?", "relevant": [["why-leaves-change-color.md", "What triggers the change"]], "type": "factoid"}
+{"id": "q17", "question": "Why are leaves green during summer?", "relevant": [["why-leaves-change-color.md", "Why leaves are green in summer"]], "type": "factoid"}
+{"id": "q18", "question": "What weather gives the most brilliant fall colours?", "relevant": [["why-leaves-change-color.md", "Weather and the best colour years"]], "type": "paraphrase"}
+{"id": "q19", "question": "Why do some oak leaves stay on the tree all winter?", "relevant": [["why-leaves-change-color.md", "Brown leaves"]], "type": "factoid"}
+{"id": "q20", "question": "What is the role of chlorophyll and carotenoids?", "relevant": [["why-leaves-change-color.md", "Why leaves are green in summer"], ["why-leaves-change-color.md", "Yellow and orange: carotenoids revealed"]], "type": "multi-part"}
+{"id": "q21", "question": "What is the abscission layer?", "relevant": [["why-leaves-change-color.md", "What triggers the change"]], "type": "entity"}
+{"id": "q22", "question": "Which file types can I upload?", "relevant": [["autumn-user-guide.md", "Uploading documents"]], "type": "factoid"}
+{"id": "q23", "question": "How do I limit a chat to only some of my documents?", "relevant": [["autumn-user-guide.md", "Choosing which documents to search"]], "type": "paraphrase"}
+{"id": "q24", "question": "What does the regenerate button do?", "relevant": [["autumn-user-guide.md", "Conversation tools"]], "type": "factoid"}
+{"id": "q25", "question": "Are my uploaded files kept forever?", "relevant": [["autumn-user-guide.md", "Privacy and limits"]], "type": "paraphrase"}
+{"id": "q26", "question": "What keyboard shortcut starts a new chat?", "relevant": [["autumn-user-guide.md", "Keyboard shortcuts"]], "type": "factoid"}
+{"id": "n01", "question": "Who won the 1998 football world cup?", "relevant": [], "type": "out-of-scope"}
+{"id": "n02", "question": "What is the boiling point of tungsten?", "relevant": [], "type": "out-of-scope"}

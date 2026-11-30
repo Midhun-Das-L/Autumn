@@ -16,6 +16,9 @@ _tmp = tempfile.mkdtemp(prefix="autumn-test-")
 os.environ["AUTUMN_DB"] = os.path.join(_tmp, "test.db")
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["AUTUMN_CHAT_RATE"] = "1000"
+os.environ["VOYAGE_API_KEY"] = ""
+os.environ["AUTUMN_EMBEDDER"] = "hashing"
+os.environ["AUTUMN_ADMIN_TOKEN"] = "test-admin-token-1234567890"
 
 
 @pytest.fixture(scope="session")

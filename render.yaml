@@ -10,7 +10,13 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7
+      # Secrets: `sync: false` means Render asks for the value in the dashboard
+      # and it is never stored in this repository. Leave empty for demo mode.
       - key: ANTHROPIC_API_KEY
-        sync: false # set this in the Render dashboard; leave empty to run in demo mode
+        sync: false
+      - key: VOYAGE_API_KEY
+        sync: false
+      - key: AUTUMN_ADMIN_TOKEN
+        generateValue: true # Render generates a random token; copy it from the dashboard
       - key: AUTUMN_MODEL
         value: claude-haiku-5-5

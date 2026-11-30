@@ -3,6 +3,11 @@ __pycache__/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
 data/
 *.db
 *.db-*
