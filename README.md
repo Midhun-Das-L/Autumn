@@ -6,6 +6,7 @@
 
 Upload PDFs, Word files or Markdown, ask questions in plain language, and get streamed answers grounded in the exact passages they came from. A "How this answer was made" inspector and a faithfulness score come with every reply.
 
+[![CI](https://github.com/Midhun-Das-L/Autumn/actions/workflows/ci.yml/badge.svg)](https://github.com/Midhun-Das-L/Autumn/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![Claude](https://img.shields.io/badge/LLM-Claude-c2410c)
